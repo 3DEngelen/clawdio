@@ -158,13 +158,13 @@ def run_automatic(poll_interval, watcher, stop_event=None, accounts=None):
 
     pollers = [AccountPoller(accounts[0], 0, poll_interval, watcher)]
     extra_watchers = []
-    for i, acc in enumerate(accounts[1:], start=1):
-        w = JsonlWatcher(acc.projects_dir)
-        w.start()
-        extra_watchers.append(w)
-        pollers.append(AccountPoller(acc, i, poll_interval, w))
-
     try:
+        for i, acc in enumerate(accounts[1:], start=1):
+            w = JsonlWatcher(acc.projects_dir)
+            w.start()
+            extra_watchers.append(w)
+            pollers.append(AccountPoller(acc, i, poll_interval, w))
+
         # Try initial fetch
         for p in pollers:
             p.fetch()

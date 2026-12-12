@@ -932,9 +932,16 @@ class SettingsPage(QWidget):
     def _on_accounts_changed(self):
         parts = []
         for label_edit, dir_edit in self._account_edits:
-            label, path = label_edit.text().strip(), dir_edit.text().strip()
-            if label or path:
-                parts.append(f"{label}={path}")
+            # ";" and "=" are the spec's delimiters.
+            label = label_edit.text().replace(";", "").replace("=", "").strip()
+            path = dir_edit.text().replace(";", "").strip()
+            parts.append(f"{label}={path}")
+        # An empty second row means a single account; an empty first row with a
+        # filled second one stays the default account (blank entry, not dropped).
+        if not any(p != "=" for p in parts[1:]):
+            parts = parts[:1]
+        if parts == ["="]:
+            parts = []
         spec = ";".join(parts)
         gui_settings.set_accounts_spec(spec)
         self.controller.set_accounts(spec)
