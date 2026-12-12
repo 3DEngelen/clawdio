@@ -10,7 +10,7 @@ Add a Core2 PlatformIO env next to the C3 env (`esp32-super-mini`). Keep the C3 
 
 | Area | Decision | Ticket |
 |---|---|---|
-| Library, board, power | `m5stack/M5GFX@^0.3.1` only (no M5Unified). **Verified on device (2026-12-12): the test unit's PMIC at I2C 0x34 reports chip ID 0x0C, which M5GFX 0.3.1 and 0.2.x reject (autodetect and `BOARD_ID` both leave the display uninitialised, 0x0).** We configure an ILI9342 panel explicitly (see Core2 power below) instead of using `M5.begin()`/`M5.Display`. New `[env:m5stack-core2]`, `board = m5stack-core2`, `default_16MB.csv`, drop C3-only flags. | [Which library, board config and power setup](https://github.com/3DEngelen/clawdio/issues/2) |
+| Library, board, power | `m5stack/M5GFX@^0.3.1` only (no M5Unified). We configure an ILI9342 panel explicitly with PMIC-ID-based power setup (see Core2 power below; the test unit turned out to have an AXP2101, and an earlier 0x0C chip ID came from a wedged PMIC) instead of using `M5.begin()`/`M5.Display`. New `[env:m5stack-core2]`, `board = m5stack-core2`, `default_16MB.csv`, drop C3-only flags. | [Which library, board config and power setup](https://github.com/3DEngelen/clawdio/issues/2) |
 | Layout | Variant B (Split) on the full 320x240: 176 px mascot left, session gauge top-right, reset timer, small weekly gauge below, message line along the bottom. Values are starting points; the arcs are not anti-aliased, so judge small-arc sharpness on the device. | [What does the 320x240 layout look like?](https://github.com/3DEngelen/clawdio/issues/5) |
 | Display seam | `GC9A01::` becomes a compile-time `Panel` namespace with two backends picked per env by `build_src_filter`. Per-board `board_layout.h` / `board_pins.h` via `-I`. Spec-driven `GaugeRenderer` (`GaugeSpec`). `Panel::init()` (explicit panel config + PMIC power setup) runs in `setup()` before WiFi starts. | [What crosses the display seam](https://github.com/3DEngelen/clawdio/issues/8) |
 | Sprites | Checked-in headers. Core2 set in `assets/generated/core2/` at 176 px, C3 stays at 128 px. `build_sprites.py --board core2\|c3` wrapper. Buffers allocated at runtime (display buffers in internal DMA RAM, RLE decode buffer in PSRAM). | [How are Core2 sprites generated](https://github.com/3DEngelen/clawdio/issues/7) |
@@ -106,15 +106,12 @@ Protocol, `token_data_t`, `state_machine.cpp` and the single-instance animation 
 
 ## Core2 power and display setup (found on the device)
 
-M5GFX board autodetect does not work on the test Core2 v1.3: reading PMIC register 0x03 at I2C 0x34 returns `0x0C`, while M5GFX accepts only `0x03` (AXP192) or `0x4A` (AXP2101), so `Display.init()` fails silently (size 0x0). Fixed-board (`-DBOARD_ID=2`) stops with "PMIC unreadable". M5GFX/M5Unified 0.2.x fail too. The PMIC register map above 0x2F reads as zero, so this is not a full AXP192 register set.
+The test unit, sold as a Core2 v1.3, has an **AXP2101** PMIC (chip ID 0x4A) and an INA3221 at I2C 0x40, i.e. Core2 v1.1 power hardware, although M5Stack's v1.3 page lists an AXP192. The earlier reading of chip ID `0x0C` came from a **wedged PMIC**: it ACKed every write but its register file was frozen (even the scratch registers 0x04-0x0B ignored writes), and everything above 0x28 read zero. In that state M5GFX/M5Unified don't recognise the PMIC, so even the factory firmware showed no backlight. **Fix: unplug USB and disconnect the battery for about a minute.** After that the chip read 0x4A and accepted writes again (2026-12-12). The old firmware wrote AXP192 registers 0x12 and 0x28 to this AXP2101 (where they mean something else); that may be what wedged it.
 
-What `src/display/panel_m5gfx.cpp` does instead:
-- `Wire.begin(21, 22)`; write LDO2 to 3.3 V (reg 0x28 high nibble) and enable LDO2 (reg 0x12 bit 2). LDO2 feeds both LCD logic and the backlight.
-- Backlight: LDO2 voltage 2.5 V to 3.3 V (reg 0x28 high nibble); 0 clears reg 0x12 bit 2. Fades are coarse.
-- LCD reset (behind the PMIC) is **not driven**. After a full shutdown and power-up the panel still initialised and showed the picture (checked 2026-12-12), so no reset is needed on this unit.
-- Other Core2 units (AXP192 with ID 0x03, AXP2101) are untested with this path; it writes only regs 0x28 and 0x12.
+What `src/display/panel_m5gfx.cpp` does: `Wire.begin(21, 22)`, read the chip ID at reg 0x03, then write only that chip's registers:
+- AXP2101 (0x4A): ALDO2 at 3.3 V (reg 0x93 = 0x1C, enable reg 0x90 bit 1) for LCD logic and reset. Backlight on BLDO1: voltage reg 0x96 = `(b + 641) >> 5` (2.5 to 3.3 V), enable reg 0x90 bit 4. Verified on the device.
+- AXP192 (0x03): LDO2 at 3.3 V (reg 0x28 high nibble, reg 0x12 bit 2) for LCD logic. Backlight on DCDC3: reg 0x27 = `(b >> 3) + 72`, enable reg 0x12 bit 1. Same mapping as M5GFX; untested here.
+- Any other ID: no PMIC writes, and a log line suggesting the battery reset.
+- The LCD reset is not driven separately; cold start works on this unit.
+- Now that the chip reads 0x4A, M5GFX autodetect may work too; the explicit config could become a fallback behind a build flag.
 - Touch, IMU, battery and the rest of the PMIC stay out of scope.
-
-### Test unit hardware fault (2026-12-12)
-
-After a normal shutdown the test unit'"'"'s **backlight stopped working** and did not recover (USB charge, 6 s button reset, and M5Stack'"'"'s own factory firmware via EasyLoader all fail to light it). The panel is alive: SPI status reads "display on, sleep out", and the image is visible with a flashlight. The PMIC at 0x34 returns static register contents (status registers never change, reg 0x12 is read-only). Treat this unit as faulty hardware for backlight tests; visual checks can be done under a flashlight. Re-run the cold-start and backlight checks (including dimming) on a healthy unit, and then see whether M5GFX autodetect works there, in which case the explicit config can become a fallback behind a build flag.

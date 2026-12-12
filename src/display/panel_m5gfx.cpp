@@ -9,18 +9,33 @@
 // =============================================================
 // M5GFX Panel backend — M5Stack Core2 v1.3
 //
-// Uses an explicit panel config instead of M5GFX board autodetect: the PMIC
-// on our v1.3 unit reports chip ID 0x0C (autodetect/fixed-board only accept
-// 0x03 or 0x4A) and refuses to start the display. Power rails and backlight
-// are driven directly over I2C (AXP192-style registers). All calls must come
-// from the single display task (init runs earlier, in setup()).
+// Uses an explicit panel config instead of M5GFX board autodetect. Power rails
+// and backlight are driven directly over I2C; the PMIC is identified by its
+// chip ID (reg 0x03) and only its own registers are written:
+//   AXP192  (0x03): LDO2 = LCD power, DCDC3 = backlight
+//   AXP2101 (0x4A): ALDO2 = LCD power/reset, BLDO1 = backlight
+// Any other ID (e.g. a wedged PMIC returning 0x0C) gets no writes at all.
+// Units sold as "Core2 v1.3" can carry the AXP2101. All calls must come from
+// the single display task (init runs earlier, in setup()).
 // =============================================================
 
 namespace {
 
 constexpr uint8_t PMIC_ADDR = 0x34;
-constexpr uint8_t REG_POWER_OUT = 0x12;   // bit2 = LDO2 (LCD logic + backlight)
-constexpr uint8_t REG_LDO23_VOLT = 0x28;  // high nibble = LDO2 voltage
+constexpr uint8_t PMIC_ID_AXP192  = 0x03;
+constexpr uint8_t PMIC_ID_AXP2101 = 0x4A;
+
+// AXP192
+constexpr uint8_t AXP192_POWER_OUT  = 0x12;  // bit1 = DCDC3 (backlight), bit2 = LDO2 (LCD)
+constexpr uint8_t AXP192_DCDC3_VOLT = 0x27;  // 0.7 V + 25 mV/step
+constexpr uint8_t AXP192_LDO23_VOLT = 0x28;  // high nibble = LDO2, 1.8 V + 100 mV/step
+
+// AXP2101
+constexpr uint8_t AXP2101_LDO_ON    = 0x90;  // bit1 = ALDO2 (LCD), bit4 = BLDO1 (backlight)
+constexpr uint8_t AXP2101_ALDO2_VOLT = 0x93; // 0.5 V + 100 mV/step
+constexpr uint8_t AXP2101_BLDO1_VOLT = 0x96; // 0.5 V + 100 mV/step
+
+uint8_t pmic_id = 0;
 
 class LGFX_Core2 : public lgfx::LGFX_Device {
     lgfx::Panel_ILI9342 _panel;
@@ -87,10 +102,19 @@ void Panel::init() {
     LOG_DISP("Initializing M5GFX display...");
 
     Wire.begin(21, 22, 400000);
-    LOG_DISP("PMIC id=0x%02X", pmic_read(0x03));
-    // LDO2 on at 3.3 V: LCD logic + backlight
-    pmic_write(REG_LDO23_VOLT, (pmic_read(REG_LDO23_VOLT) & 0x0F) | 0xF0);
-    pmic_write(REG_POWER_OUT, pmic_read(REG_POWER_OUT) | 0x04);
+    pmic_id = pmic_read(0x03);
+    LOG_DISP("PMIC id=0x%02X", pmic_id);
+    if (pmic_id == PMIC_ID_AXP192) {
+        // LDO2 on at 3.3 V: LCD logic
+        pmic_write(AXP192_LDO23_VOLT, (pmic_read(AXP192_LDO23_VOLT) & 0x0F) | 0xF0);
+        pmic_write(AXP192_POWER_OUT, pmic_read(AXP192_POWER_OUT) | 0x04);
+    } else if (pmic_id == PMIC_ID_AXP2101) {
+        // ALDO2 on at 3.3 V: LCD logic (also holds the LCD out of reset)
+        pmic_write(AXP2101_ALDO2_VOLT, 0x1C);
+        pmic_write(AXP2101_LDO_ON, pmic_read(AXP2101_LDO_ON) | 0x02);
+    } else {
+        LOG_DISP("Unknown PMIC id, leaving power rails untouched (try removing the battery)");
+    }
     delay(20);
 
     bool ok = display.init();
@@ -133,14 +157,24 @@ void Panel::draw_pixel(uint16_t x, uint16_t y, uint16_t color) {
     display.drawPixel(x, y, color);
 }
 
-// LDO2 voltage sets the backlight level (2.5 V dim .. 3.3 V full); 0 turns it off.
+// The backlight rail voltage sets the level (about 2.5 V dim .. 3.3 V full);
+// 0 switches the rail off. Same mapping as M5GFX's Core2 light classes.
 void Panel::set_backlight(uint8_t brightness) {
-    uint8_t out = pmic_read(REG_POWER_OUT);
-    if (brightness == 0) {
-        pmic_write(REG_POWER_OUT, out & ~0x04);
-        return;
+    if (pmic_id == PMIC_ID_AXP192) {
+        uint8_t out = pmic_read(AXP192_POWER_OUT);
+        if (brightness == 0) {
+            pmic_write(AXP192_POWER_OUT, out & ~0x02);
+            return;
+        }
+        pmic_write(AXP192_DCDC3_VOLT, (uint8_t)((brightness >> 3) + 72));  // 2.5 .. 3.275 V
+        pmic_write(AXP192_POWER_OUT, out | 0x02);
+    } else if (pmic_id == PMIC_ID_AXP2101) {
+        uint8_t on = pmic_read(AXP2101_LDO_ON);
+        if (brightness == 0) {
+            pmic_write(AXP2101_LDO_ON, on & ~0x10);
+            return;
+        }
+        pmic_write(AXP2101_BLDO1_VOLT, (uint8_t)((brightness + 641) >> 5)); // 2.5 .. 3.3 V
+        pmic_write(AXP2101_LDO_ON, on | 0x10);
     }
-    uint16_t mv = 2500 + (uint32_t)brightness * 800 / 255;
-    pmic_write(REG_LDO23_VOLT, (pmic_read(REG_LDO23_VOLT) & 0x0F) | (uint8_t)(((mv - 1800) / 100) << 4));
-    pmic_write(REG_POWER_OUT, out | 0x04);
 }
