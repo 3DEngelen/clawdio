@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: [esp32-super-mini]
+        env: [esp32-super-mini, m5stack-core2]
     steps:
       - uses: actions/checkout@v4
 
