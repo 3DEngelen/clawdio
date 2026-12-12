@@ -84,3 +84,7 @@
 #define WIFI_ICON_Y          16
 #define WIFI_ICON_SIZE       12
 
+
+// Clear-rect sizes for the text layers (must stay clear of the mascot)
+#define PCT_CLEAR_H          (SPRITE_Y - USAGE_TEXT_Y)   // 50
+#define TIMER_CLEAR_W        140

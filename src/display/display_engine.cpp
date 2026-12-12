@@ -93,10 +93,10 @@ static void _render_mascot() {
 
 static void _render_percentage() {
     if (_focus_mode) return;
-    // Clear previous text areas. Height is capped at SPRITE_Y so this never
+    // Clear previous text areas. Height (PCT_CLEAR_H) comes from the board layout so this never
     // paints over the mascot's top edge on frames where only this layer
     // (not the mascot) is dirty.
-    TextRenderer::clear_region(TEXT_CENTER_X - 60, USAGE_TEXT_Y, 120, SPRITE_Y - USAGE_TEXT_Y);
+    TextRenderer::clear_region(TEXT_CENTER_X - 60, USAGE_TEXT_Y, 120, PCT_CLEAR_H);
     if (!_usage_visible) return;
 
     TextRenderer::draw_string(TEXT_CENTER_X, USAGE_TEXT_Y, "5H USAGE", COLOR_TEXT_DIM, true, 1);
@@ -119,7 +119,7 @@ static void _render_percentage() {
 static void _render_timer() {
     if (_focus_mode || _timer_text[0] == '\0') return;
     
-    TextRenderer::clear_region(TEXT_CENTER_X - 70, TIMER_TEXT_Y, 140, 10);
+    TextRenderer::clear_region(TEXT_CENTER_X - TIMER_CLEAR_W / 2, TIMER_TEXT_Y, TIMER_CLEAR_W, 10);
     
     char full_text[64];
     snprintf(full_text, sizeof(full_text), "Reset: %s", _timer_text);
@@ -220,9 +220,8 @@ void DisplayEngine::play_boot_animation() {
     Panel::begin_write();
     Panel::set_window(logo_x, logo_y, logo_x + LOGO_WIDTH - 1, logo_y + LOGO_HEIGHT - 1);
     
-    // We can't pass progmem array directly to DMA without copying to RAM on ESP32 sometimes, 
-    // but the `push_pixels_dma` in panel_gc9a01.cpp actually uses blocking SPI transfer16, so it's safe.
-    Panel::push_pixels_dma(logo_anthrive_data, LOGO_WIDTH * LOGO_HEIGHT);
+    // Flash-resident data: never DMA (not DMA-capable on ESP32), use the plain push.
+    Panel::push_pixels(logo_anthrive_data, LOGO_WIDTH * LOGO_HEIGHT);
     Panel::end_write();
     
     // Fade in
