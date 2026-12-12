@@ -136,6 +136,7 @@ static void _read_account(uint8_t index, JsonObjectConst o) {
 
 bool ApiClient::fetch_status() {
     if (g_app_data.wifi_status != APP_WIFI_CONNECTED) {
+        Accounts::set_link_ok(false);
         return false;
     }
     
