@@ -3,21 +3,32 @@
 #include "../utils/debug.h"
 
 #include <M5GFX.h>
-#include "lgfx/v1/panel/Panel_ILI9342.hpp"
-#include <Wire.h>
 
 // =============================================================
-// M5GFX Panel backend — M5Stack Core2 v1.3
+// M5GFX Panel backend — M5Stack Core2
 //
-// Uses an explicit panel config instead of M5GFX board autodetect. Power rails
-// and backlight are driven directly over I2C; the PMIC is identified by its
-// chip ID (reg 0x03) and only its own registers are written:
+// Default: M5GFX board autodetect, which identifies the PMIC (AXP192 or
+// AXP2101) and the panel (ILI9342C/E) and drives power, reset and backlight.
+// Units sold as "Core2 v1.3" can carry the AXP2101.
+//
+// Fallback (-DCORE2_EXPLICIT_PANEL=1): explicit ILI9342 config with power rails
+// and backlight driven over I2C; the PMIC is identified by its chip ID
+// (reg 0x03) and only its own registers are written:
 //   AXP192  (0x03): LDO2 = LCD power, DCDC3 = backlight
 //   AXP2101 (0x4A): ALDO2 = LCD power/reset, BLDO1 = backlight
 // Any other ID (e.g. a wedged PMIC returning 0x0C) gets no writes at all.
-// Units sold as "Core2 v1.3" can carry the AXP2101. All calls must come from
-// the single display task (init runs earlier, in setup()).
+//
+// All calls must come from the single display task (init runs earlier, in
+// setup()).
 // =============================================================
+
+#ifndef CORE2_EXPLICIT_PANEL
+#define CORE2_EXPLICIT_PANEL 0
+#endif
+
+#if CORE2_EXPLICIT_PANEL
+#include "lgfx/v1/panel/Panel_ILI9342.hpp"
+#include <Wire.h>
 
 namespace {
 
@@ -99,7 +110,7 @@ void pmic_write(uint8_t reg, uint8_t val) {
 }  // namespace
 
 void Panel::init() {
-    LOG_DISP("Initializing M5GFX display...");
+    LOG_DISP("Initializing M5GFX display (explicit config)...");
 
     Wire.begin(21, 22, 400000);
     pmic_id = pmic_read(0x03);
@@ -125,7 +136,57 @@ void Panel::init() {
     LOG_DISP("M5GFX init=%d size=%dx%d", (int)ok, (int)display.width(), (int)display.height());
 }
 
-// The panel is not hardware-reset here (reset line is behind the PMIC).
+// The backlight rail voltage sets the level (about 2.5 V dim .. 3.3 V full);
+// 0 switches the rail off. Same mapping as M5GFX's Core2 light classes.
+void Panel::set_backlight(uint8_t brightness) {
+    if (pmic_id == PMIC_ID_AXP192) {
+        uint8_t out = pmic_read(AXP192_POWER_OUT);
+        if (brightness == 0) {
+            pmic_write(AXP192_POWER_OUT, out & ~0x02);
+            return;
+        }
+        pmic_write(AXP192_DCDC3_VOLT, (uint8_t)((brightness >> 3) + 72));  // 2.5 .. 3.275 V
+        pmic_write(AXP192_POWER_OUT, out | 0x02);
+    } else if (pmic_id == PMIC_ID_AXP2101) {
+        uint8_t on = pmic_read(AXP2101_LDO_ON);
+        if (brightness == 0) {
+            pmic_write(AXP2101_LDO_ON, on & ~0x10);
+            return;
+        }
+        pmic_write(AXP2101_BLDO1_VOLT, (uint8_t)((brightness + 641) >> 5)); // 2.5 .. 3.3 V
+        pmic_write(AXP2101_LDO_ON, on | 0x10);
+    }
+}
+
+#else  // M5GFX autodetect
+
+namespace {
+M5GFX display;
+}  // namespace
+
+void Panel::init() {
+    LOG_DISP("Initializing M5GFX display (autodetect)...");
+
+    bool ok = display.init();
+    display.setColorDepth(16);
+    display.fillScreen(COLOR_BLACK);
+    set_backlight(BL_BRIGHTNESS_FULL);
+
+    LOG_DISP("M5GFX init=%d board=%d size=%dx%d", (int)ok, (int)display.getBoard(),
+             (int)display.width(), (int)display.height());
+    if (!ok || display.width() == 0) {
+        LOG_DISP("Autodetect failed: if the PMIC is wedged, unplug USB and disconnect the battery; "
+                 "or build with -DCORE2_EXPLICIT_PANEL=1");
+    }
+}
+
+// M5GFX maps 0..255 onto the PMIC backlight rail; 0 switches it off.
+void Panel::set_backlight(uint8_t brightness) { display.setBrightness(brightness); }
+
+#endif  // CORE2_EXPLICIT_PANEL
+
+// No separate reset: autodetect resets the panel via the PMIC in init(); the
+// explicit config relies on the PMIC power-up state.
 void Panel::reset() {}
 
 void Panel::begin_write() { display.startWrite(); }
@@ -157,24 +218,3 @@ void Panel::draw_pixel(uint16_t x, uint16_t y, uint16_t color) {
     display.drawPixel(x, y, color);
 }
 
-// The backlight rail voltage sets the level (about 2.5 V dim .. 3.3 V full);
-// 0 switches the rail off. Same mapping as M5GFX's Core2 light classes.
-void Panel::set_backlight(uint8_t brightness) {
-    if (pmic_id == PMIC_ID_AXP192) {
-        uint8_t out = pmic_read(AXP192_POWER_OUT);
-        if (brightness == 0) {
-            pmic_write(AXP192_POWER_OUT, out & ~0x02);
-            return;
-        }
-        pmic_write(AXP192_DCDC3_VOLT, (uint8_t)((brightness >> 3) + 72));  // 2.5 .. 3.275 V
-        pmic_write(AXP192_POWER_OUT, out | 0x02);
-    } else if (pmic_id == PMIC_ID_AXP2101) {
-        uint8_t on = pmic_read(AXP2101_LDO_ON);
-        if (brightness == 0) {
-            pmic_write(AXP2101_LDO_ON, on & ~0x10);
-            return;
-        }
-        pmic_write(AXP2101_BLDO1_VOLT, (uint8_t)((brightness + 641) >> 5)); // 2.5 .. 3.3 V
-        pmic_write(AXP2101_LDO_ON, on | 0x10);
-    }
-}
