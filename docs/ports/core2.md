@@ -46,7 +46,7 @@ Each step is sized for one build session. Steps 1 to 3 touch only the C3 side an
 
 **5. Core2 backend and first boot.** Add `[env:m5stack-core2]`, `src/boards/core2/`, `display/panel_m5gfx.cpp` (explicit `lgfx::Panel_ILI9342` + `Bus_SPI` on VSPI: SCLK 18, MOSI 23, MISO 38, DC 15, CS 5, 40 MHz, invert on; `reset()` no-op; `swap=false`; DMA from internal RAM). Check `main.cpp` starts the display task, or waits for `Panel::init()`, before WiFi; add a `Board::init()` in `setup()` if not. **Done on device**, boot log in `docs/ports/core2-boot.log`. Done when: on the real device the screen lights, a colour fill and the boot logo show, and serial output is captured.
 
-**6. Core2 layout on device.** Wire the two-arc Split layout from the layout ticket, mascot at 176 px, timer, message line, focus mode. Tune on the device: check small-arc sharpness (the weekly arc is r=30, w=6); if too jagged, try anti-aliasing or M5GFX arc primitives behind `GaugeSpec`. Check the backlight fades (only about 32 real steps). Done when: every state animation and both arcs look right in the checklist's visuals group.
+**6. Core2 layout on device.** Wire the two-arc Split layout from the layout ticket, mascot at 176 px, timer, message line, focus mode. Tune on the device: check small-arc sharpness (the weekly arc is r=30, w=6); if too jagged, try anti-aliasing or M5GFX arc primitives behind `GaugeSpec`. Backlight dimming checked (2026-12-12, see Known risks); fades are steppy but acceptable for v1. Done when: every state animation and both arcs look right in the checklist's visuals group.
 
 **7. Full checklist, CI matrix, docs (upstream PR C).** Run the on-device checklist, paste the results and boot serial log into the PR. Add the `m5stack-core2` matrix entry to `build-firmware.yml`. Update README, `docs/architecture.md` and CONTRIBUTING for the new env, the Windows driver and the sprite wrapper. Done when: both envs build in CI and the checklist is fully ticked.
 
@@ -100,7 +100,7 @@ Protocol, `token_data_t`, `state_machine.cpp` and the single-instance animation 
 
 - Nothing has been tested on hardware yet. The M5GFX behaviour is from docs and research.
 - The classic ESP32 can't DMA from PSRAM or flash, so display buffers must live in internal RAM. Fallback if internal heap is too tight: move the back buffer to PSRAM at the cost of a memcpy.
-- Backlight fades are visibly stepped (about 32 hardware steps).
+- Backlight fades are visibly stepped. Checked on the AXP2101 test unit (2026-12-12): M5GFX drives BLDO1 from 2.5 to 3.3 V in 0.1 V steps, so there are only **9 levels** plus off (255 = 3.3 V, `BL_BRIGHTNESS_DIM` 76 = 2.7 V, 1 to 10 = 2.5 V, 0 = rail off). Each level looks distinct and 76 is a clear dim; fades look somewhat steppy. An AXP192 board (DCDC3, 25 mV steps) should have about 32 levels.
 - Arcs are not anti-aliased and the weekly arc is small. Judge on the device.
 - Every display call must come from a single task.
 
