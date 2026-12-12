@@ -1,5 +1,6 @@
 #include "state_machine.h"
 #include "app_state.h"
+#include "accounts.h"
 #include "../animation/anim_engine.h"
 #include "../display/display_engine.h"
 #include "../display/contextual_messenger.h"
@@ -286,8 +287,13 @@ bool StateMachine::evaluate() {
             if (session_pct >= low_pct)      { next = STATE_SAD; break; }
             if (session_pct >= warning_pct)  { next = STATE_LOW_TOKENS; break; }
             
-            // Idle timeout → sleeping
-            _idle_counter_ms += LOGIC_TICK_MS;
+            // Idle timeout → sleeping. The clock only runs while the hidden
+            // account is idle too (activity on either keeps the device awake).
+            if (Accounts::hidden_activity() != ACTIVITY_IDLE) {
+                _idle_counter_ms = 0;
+            } else {
+                _idle_counter_ms += LOGIC_TICK_MS;
+            }
             if (_idle_counter_ms >= IDLE_TIMEOUT_MS) {
                 next = STATE_YAWNING;
                 _idle_counter_ms = 0;
@@ -432,7 +438,7 @@ bool StateMachine::evaluate() {
 
         // --- SLEEPING ---
         case STATE_SLEEPING:
-            if (activity != ACTIVITY_IDLE) { next = STATE_YAWNING; }
+            if (activity != ACTIVITY_IDLE || Accounts::hidden_activity() != ACTIVITY_IDLE) { next = STATE_YAWNING; }
             if (wifi == APP_WIFI_FAILED) { next = STATE_WIFI_FAILED; }
             
             // Deep sleep text after 10 minutes (600000 ms)
@@ -445,7 +451,7 @@ bool StateMachine::evaluate() {
         case STATE_YAWNING:
             // Yawn animation plays once, then transitions
             if (in_state_ms > YAWN_DURATION_MS) {
-                if (activity != ACTIVITY_IDLE) {
+                if (activity != ACTIVITY_IDLE || Accounts::hidden_activity() != ACTIVITY_IDLE) {
                     next = STATE_IDLE;  // Wake up!
                 } else {
                     next = STATE_SLEEPING;
