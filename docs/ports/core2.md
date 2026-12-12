@@ -2,7 +2,7 @@
 
 Destination: the device boots, joins WiFi (including the `ClawdIO-Setup` portal), discovers the daemon, and shows the animations plus the session (5h) and weekly (7d) usage arcs on the Core2's 320x240 screen.
 
-This plan assembles decisions made in the wayfinder map ([#1](https://github.com/3DEngelen/clawdio/issues/1)). It links to each decision ticket instead of restating it, so read the ticket for the detail and its reasoning. Everything else on the Core2 (touch, speaker, IMU, battery, LED bar) is out of scope for v1, as is a two-account view.
+This plan assembles decisions made in the wayfinder map ([#1](https://github.com/3DEngelen/clawdio/issues/1)). It links to each decision ticket instead of restating it, so read the ticket for the detail and its reasoning. Revised 2026-12-12 after device testing: the screen shows **one account at a time**, and a second Claude account can be swapped in by touch (swipe or header tap). Touch is therefore in scope, for account switching and wake only. The rest of the Core2 (speaker, IMU, battery, LED bar) is out of scope for v1. See "Accounts and touch" below.
 
 ## Approach
 
@@ -17,9 +17,9 @@ Add a Core2 PlatformIO env next to the C3 env (`esp32-super-mini`). Keep the C3 
 | Baseline | Upstream does not build as-is: delete `src/src/` and `assets/assets/`, make `src/config/secrets.h` ignored. Then the C3 builds (flash 82%, RAM 43%). | [Does the upstream C3 firmware build cleanly](https://github.com/3DEngelen/clawdio/issues/4) |
 | Emulators | Only partly. Compile-only CI for both envs is the backbone. Host-native fake-panel tests and a Wokwi C3 smoke test are optional follow-ups. The daemon path is tested on the real Core2. | [Can both boards be integration-tested in an emulator?](https://github.com/3DEngelen/clawdio/issues/3) |
 | Test and CI | Separate `build-firmware.yml`, two-env matrix, size summary. Core2 on-device checklist (below). | [Test checklist and CI plan](https://github.com/3DEngelen/clawdio/issues/9) |
-| Two accounts | v1 is fine as planned, with the two constraints below. | [Does the v1 layout and protocol leave room](https://github.com/3DEngelen/clawdio/issues/6) |
+| Two accounts | Superseded 2026-12-12: the two-account view is now v1 (see "Accounts and touch"). The two layout constraints from the ticket still hold. | [Does the v1 layout and protocol leave room](https://github.com/3DEngelen/clawdio/issues/6), [#22](https://github.com/3DEngelen/clawdio/issues/22), [#23](https://github.com/3DEngelen/clawdio/issues/23), [#24](https://github.com/3DEngelen/clawdio/issues/24) |
 
-Other settled points: toolchain is the PlatformIO IDE VS Code extension; the daemon needs no change for v1 (protocol unchanged); `CORE_NETWORK` / `CORE_RENDER` stay `tskNO_AFFINITY` on Core2 and task pinning is only revisited if the frame rate misses on the device.
+Other settled points: toolchain is the PlatformIO IDE VS Code extension; the daemon gains optional multi-account support (flat fields stay account 1, optional `a2` and `lbl` added, backward-compatible); `CORE_NETWORK` / `CORE_RENDER` stay `tskNO_AFFINITY` on Core2 and task pinning is only revisited if the frame rate misses on the device.
 
 ## Ordered steps
 
@@ -46,7 +46,9 @@ Each step is sized for one build session. Steps 1 to 3 touch only the C3 side an
 
 **5. Core2 backend and first boot.** Add `[env:m5stack-core2]`, `src/boards/core2/`, `display/panel_m5gfx.cpp` (explicit `lgfx::Panel_ILI9342` + `Bus_SPI` on VSPI: SCLK 18, MOSI 23, MISO 38, DC 15, CS 5, 40 MHz, invert on; `reset()` no-op; `swap=false`; DMA from internal RAM). Check `main.cpp` starts the display task, or waits for `Panel::init()`, before WiFi; add a `Board::init()` in `setup()` if not. **Done on device**, boot log in `docs/ports/core2-boot.log`. Done when: on the real device the screen lights, a colour fill and the boot logo show, and serial output is captured.
 
-**6. Core2 layout on device.** Wire the two-arc Split layout from the layout ticket, mascot at 176 px, timer, message line, focus mode. Tune on the device: check small-arc sharpness (the weekly arc is r=30, w=6); if too jagged, try anti-aliasing or M5GFX arc primitives behind `GaugeSpec`. Backlight dimming checked (2026-12-12, see Known risks); fades are steppy but acceptable for v1. Done when: every state animation and both arcs look right in the checklist's visuals group.
+**6a. Accounts and touch.** In order: multi-account daemon and protocol ([#22](https://github.com/3DEngelen/clawdio/issues/22), no device needed), firmware account model ([#23](https://github.com/3DEngelen/clawdio/issues/23), both envs compile, inert on the C3), Core2 touch input ([#24](https://github.com/3DEngelen/clawdio/issues/24), needs the device). Done when swipe and header tap swap the displayed account on the device and the C3 size is unchanged.
+
+**6. Core2 layout on device** ([#19](https://github.com/3DEngelen/clawdio/issues/19)). Wire the two-arc Split layout for **one account** on the full screen, mascot at 176 px (160 if the header strip needs the room), timer, message line, focus mode (with `FOCUS_SPRITE_X` so the mascot is centred), plus the header strip (label, page dots, hidden-account dot) when 2 or more accounts exist. Tune on the device: check small-arc sharpness (the weekly arc is r=30, w=6); if too jagged, try anti-aliasing or M5GFX arc primitives behind `GaugeSpec`. Backlight dimming checked (2026-12-12, see Known risks); fades are steppy but acceptable for v1. Done when: every state animation and both arcs look right in the checklist's visuals group.
 
 **7. Full checklist, CI matrix, docs (upstream PR C).** Run the on-device checklist, paste the results and boot serial log into the PR. Add the `m5stack-core2` matrix entry to `build-firmware.yml`. Update README, `docs/architecture.md` and CONTRIBUTING for the new env, the Windows driver and the sprite wrapper. Done when: both envs build in CI and the checklist is fully ticked.
 
@@ -58,7 +60,7 @@ Three PRs, in order, each from its own branch off the fork's `main`:
 |---|---|---|
 | A: baseline build fix | 1 | Reports only "builds on both envs in CI" (C3 only until PR C adds Core2). Small and easy to merge first. |
 | B: board seam | 2, 3 | C3 behaviour unchanged. "Compile-only, not tested on hardware; maintainer please smoke-test" plus the C3 checklist subset. |
-| C: Core2 support | 4 to 7 | Board + OS block, checklist results, boot log. Protocol unchanged, daemon untouched. |
+| C: Core2 support | 4 to 7 | Board + OS block, checklist results, boot log. The protocol gains optional `a2`/`lbl` (backward-compatible) and the daemon changes (step 6a); consider splitting that into its own PR, since CONTRIBUTING requires protocol changes to update both sides. |
 
 If maintainers prefer a single PR, B and C can be combined, but keep the commits separate so the mechanical rename stays reviewable.
 
@@ -84,17 +86,29 @@ Each item has an expected result; paste results into the PR. Capture one serial 
 5. **Power**
    - [ ] Clean boot on USB power.
    - [ ] Clean boot on battery.
+6. **Accounts**
+   - [ ] One account configured: plain Split layout, no header strip, dots or label, swipes ignored.
+   - [ ] Two accounts: header strip shows label and page dots; the mascot, gauges and timer follow the displayed account.
+   - [ ] The hidden-account dot pulses while the other account is working or at a limit.
+   - [ ] Account 2 with no data, stale or login-required shows that state for account 2 only; account 1 is unaffected.
+   - [ ] Device sleeps only when both accounts are idle and wakes on activity from either.
+7. **Touch**
+   - [ ] Horizontal swipe (about 40 px or more) swaps the displayed account.
+   - [ ] Tap on the header strip swaps it; a tap elsewhere does not.
+   - [ ] Touch wakes the sleeping screen and does not also swap.
+   - [ ] Touch is ignored in focus mode and with one account.
 
 For repeatable daemon testing, a mock daemon (about 40 lines of Python: HTTP `/api/status` on 52943, UDP responder on 52944) is described in the [emulator research](https://github.com/3DEngelen/clawdio/blob/research/emulator-testing/research/emulator-testing.md).
 
-## Constraints for a later two-account view (v2, not v1 work)
+## Accounts and touch (v1, revised 2026-12-12)
 
-v1 must not block it. Two rules, both from the [two-account ticket](https://github.com/3DEngelen/clawdio/issues/6):
+Decided in a grilling session after device testing (see the revision note in [#1](https://github.com/3DEngelen/clawdio/issues/1)). The original two layout rules from the [two-account ticket](https://github.com/3DEngelen/clawdio/issues/6) still hold: gauge position and size, and mascot rect and sprite size, come from the per-board layout header.
 
-1. Gauge position and size come from the per-board layout header; `gauge_renderer` never hardcodes the single-account right-column positions.
-2. Mascot rect and sprite size come from the layout header, not constants baked into the animation engine.
-
-Protocol, `token_data_t`, `state_machine.cpp` and the single-instance animation statics stay unchanged in v1.
+- **Screen.** One account at a time on the full 320x240. The two arcs are that account's session and weekly limits. With 2 or more accounts a header strip (about 40 px) shows the label (up to 8 characters), two page dots, and a dot that pulses while the *other* account is working or at a limit. With one account there is no strip and the layout is the plain Split layout. Arc colours stay reserved for usage thresholds; no per-account colour or swap animation in v1.
+- **Daemon and protocol.** Up to 2 accounts, each a label plus a Claude config directory, with its own token, JSONL watcher, estimator and activity. The first defaults to `~/.claude`. Flat fields stay account 1 (plus optional `lbl`); account 2 is an optional nested `a2` (`lbl, s, sr, w, wr, act, ok, st`). One account gives today's payload; old firmware and the C3 ignore `a2`. The device decides what is displayed.
+- **Firmware.** `token_data_t` and the state machine stay single-instance. The displayed account's data is rebound into `g_app_data` on a swap, so the mascot and states follow the displayed account. Boot shows account 1; the choice is not persisted. Sleep only when both accounts are idle; activity on either wakes the device without changing the displayed account. Per-account problems (no data, stale, login required) show for that account only; WiFi and "PC Not Found" override both.
+- **Touch (Core2 only).** FT6336 via M5GFX, behind `HAS_TOUCH` in the board layout header, polled in the render task. Swipe (>= about 40 px horizontal) or a tap on the header strip swaps accounts, only with 2 or more accounts and outside focus mode. Any touch during sleep wakes the screen and is consumed. The C3 has no touch, so its code and size are unchanged.
+- **Tickets.** [#22](https://github.com/3DEngelen/clawdio/issues/22) daemon and protocol, [#23](https://github.com/3DEngelen/clawdio/issues/23) firmware account model, [#24](https://github.com/3DEngelen/clawdio/issues/24) touch input, [#19](https://github.com/3DEngelen/clawdio/issues/19) layout, [#20](https://github.com/3DEngelen/clawdio/issues/20) checklist and docs.
 
 ## Known risks
 
@@ -113,4 +127,4 @@ The test unit, sold as a Core2 v1.3, has an **AXP2101** PMIC (chip ID 0x4A) and 
 - AXP192 (0x03): LDO2 at 3.3 V (reg 0x28 high nibble, reg 0x12 bit 2) for LCD logic. Backlight on DCDC3: reg 0x27 = `(b >> 3) + 72`, enable reg 0x12 bit 1. Same mapping as M5GFX; untested here.
 - Any other ID: no PMIC writes, and a log line suggesting the battery reset.
 - The LCD reset is not driven separately; cold start works on this unit.
-- Touch, IMU, battery and the rest of the PMIC stay out of scope.
+- IMU, battery and the rest of the PMIC stay out of scope. Touch is in scope for account switching and wake only (see "Accounts and touch"); watch for I2C sharing with the PMIC when this fallback owns the bus.
