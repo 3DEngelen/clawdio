@@ -33,6 +33,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 import server
 import daemon as daemon_core
 from jsonl_watcher import JsonlWatcher
+from accounts import load_accounts, parse_accounts
 from expressions import EXPRESSIONS, get_expression
 from credentials import get_claude_token
 
@@ -73,7 +74,8 @@ class DaemonController(QObject):
         self.local_ip = local_ip()
 
         self._bootstrapped = False
-        self.watcher = JsonlWatcher()
+        self.accounts = load_accounts()
+        self.watcher = JsonlWatcher(self.accounts[0].projects_dir)
 
         self._auto_stop_event = None
         self._auto_thread = None
@@ -178,7 +180,7 @@ class DaemonController(QObject):
             self._auto_stop_event = threading.Event()
             self._auto_thread = threading.Thread(
                 target=daemon_core.run_automatic,
-                args=(self.poll_interval, self.watcher, self._auto_stop_event),
+                args=(self.poll_interval, self.watcher, self._auto_stop_event, self.accounts),
                 daemon=True,
             )
             self._auto_thread.start()
@@ -192,6 +194,24 @@ class DaemonController(QObject):
             self._auto_thread.join(timeout=3)
         self._auto_thread = None
         self._auto_stop_event = None
+
+    def set_accounts(self, spec):
+        """Applies a "Label=dir;Label2=dir2" account list (max 2). The account 1
+        watcher is rebuilt for its config dir, and automatic mode restarts if it
+        was running so tokens, estimators and watchers all follow the change."""
+        accounts = parse_accounts(spec)
+        if accounts == self.accounts:
+            return
+        was_running = self.is_automatic_running()
+        self.stop_automatic_mode()
+        self.accounts = accounts
+        if self._bootstrapped:
+            self.watcher.stop()
+        self.watcher = JsonlWatcher(accounts[0].projects_dir)
+        if self._bootstrapped:
+            self.watcher.start()
+        if was_running:
+            self.start_automatic_mode()
 
     def set_poll_interval(self, seconds):
         """Applied to the next automatic-mode fetch cycle; if automatic mode is

@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -35,6 +36,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from accounts import parse_accounts
 from gui import i18n
 from gui import settings as gui_settings
 from gui import paths as gui_paths
@@ -783,6 +785,29 @@ class SettingsPage(QWidget):
         poll_row.addStretch(1)
         form_layout.addLayout(poll_row)
 
+        # Up to two Claude accounts: label (8 chars on the device) + config
+        # dir. The second row left empty = single account, as before.
+        self.accounts_help = QLabel()
+        self.accounts_help.setWordWrap(True)
+        form_layout.addWidget(self.accounts_help)
+        self._account_edits = []
+        existing = parse_accounts(gui_settings.get_accounts_spec())
+        for i in range(2):
+            row = QHBoxLayout()
+            label_edit = QLineEdit()
+            label_edit.setMaxLength(8)
+            label_edit.setFixedWidth(110)
+            dir_edit = QLineEdit()
+            if i < len(existing) and (existing[i].label or existing[i].config_dir):
+                label_edit.setText(existing[i].label)
+                dir_edit.setText(existing[i].config_dir or "")
+            label_edit.editingFinished.connect(self._on_accounts_changed)
+            dir_edit.editingFinished.connect(self._on_accounts_changed)
+            row.addWidget(label_edit)
+            row.addWidget(dir_edit, 1)
+            form_layout.addLayout(row)
+            self._account_edits.append((label_edit, dir_edit))
+
         # setChecked() below reflects the *stored preference* only - it must
         # NOT trigger a real registry write just from building this page, so
         # signals are blocked while we set the initial state. The registry
@@ -876,6 +901,12 @@ class SettingsPage(QWidget):
         self.port_label.setText(i18n.tr("settings.port_label"))
         self.port_notice.setText(i18n.tr("settings.port_notice"))
         self.poll_label.setText(i18n.tr("settings.poll_interval_label"))
+        self.accounts_help.setText(i18n.tr("settings.accounts_help"))
+        for i, (label_edit, dir_edit) in enumerate(self._account_edits):
+            label_edit.setPlaceholderText(i18n.tr("settings.account_label_ph"))
+            dir_edit.setPlaceholderText(
+                i18n.tr("settings.account_dir_ph_1") if i == 0 else i18n.tr("settings.account_dir_ph_2")
+            )
         self.token_thresholds_title.setText(i18n.tr("settings.token_thresholds_title"))
         self.token_thresholds_help.setText(i18n.tr("settings.token_thresholds_help"))
         self.token_warning_label.setText(i18n.tr("settings.token_warning_label"))
@@ -897,6 +928,16 @@ class SettingsPage(QWidget):
     def _on_port_changed(self, value):
         gui_settings.set_port(value)
         self.port_notice.setVisible(value != self.controller.port)
+
+    def _on_accounts_changed(self):
+        parts = []
+        for label_edit, dir_edit in self._account_edits:
+            label, path = label_edit.text().strip(), dir_edit.text().strip()
+            if label or path:
+                parts.append(f"{label}={path}")
+        spec = ";".join(parts)
+        gui_settings.set_accounts_spec(spec)
+        self.controller.set_accounts(spec)
 
     def _on_poll_changed(self, value):
         gui_settings.set_poll_interval(value)

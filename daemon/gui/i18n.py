@@ -125,6 +125,15 @@ STRINGS = {
         "pt": "Reinicie o ClawdIO para aplicar a nova porta.",
         "en": "Restart ClawdIO to apply the new port.",
     },
+    "settings.accounts_help": {
+        "pt": "Contas Claude (máx. 2): rótulo (8 caracteres no dispositivo) e pasta de configuração. "
+              "Deixe a segunda linha vazia para usar uma conta só.",
+        "en": "Claude accounts (max 2): label (8 characters on the device) and config folder. "
+              "Leave the second row empty to use a single account.",
+    },
+    "settings.account_label_ph": {"pt": "Rótulo", "en": "Label"},
+    "settings.account_dir_ph_1": {"pt": "~/.claude (padrão)", "en": "~/.claude (default)"},
+    "settings.account_dir_ph_2": {"pt": "ex.: ~/.claude-work", "en": "e.g. ~/.claude-work"},
     "settings.poll_interval_label": {
         "pt": "Intervalo de consulta à API (segundos):",
         "en": "API polling interval (seconds):",

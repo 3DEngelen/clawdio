@@ -123,6 +123,9 @@ def main():
     poll_interval = gui_settings.get_poll_interval()
 
     controller = DaemonController(port=port, poll_interval=poll_interval)
+    saved_accounts = gui_settings.get_accounts_spec()
+    if saved_accounts and not os.environ.get("CLAWDIO_ACCOUNTS"):
+        controller.set_accounts(saved_accounts)
     controller.start()
     # Relay the saved language preference to the daemon's shared state right
     # away, so the firmware gets the right "lang" on its very first poll

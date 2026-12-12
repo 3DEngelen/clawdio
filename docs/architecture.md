@@ -65,6 +65,7 @@ The system has exactly **20 unique states**, each mapped to a specific animation
   * `s` and `w`: session and weekly usage (%)
   * `sr` and `wr`: session and weekly reset countdown (minutes)
   * `act`: current activity
+  * **Optional second account** (backward-compatible): with two accounts configured, the flat fields above are account 1 and gain an optional `lbl` (label, max 8 characters). Account 2 is a nested object `a2` with `lbl`, `s`, `sr`, `w`, `wr`, `act`, `ok`, `st`. With one account the payload is unchanged (no `lbl`, no `a2`). A second account that is logged out or missing reports `ok:false` inside `a2` and never affects account 1. The daemon always sends every configured account; which one is displayed is decided on the device. Firmware that ignores `a2` (the C3, old builds) keeps working.
 * The ESP32 deserializes the payload and feeds those events into the state machine to evaluate the next behavior.
 
 ---

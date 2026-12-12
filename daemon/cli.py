@@ -39,6 +39,7 @@ from dotenv import load_dotenv
 import server
 import daemon as daemon_core
 from jsonl_watcher import JsonlWatcher
+from accounts import load_accounts
 from expressions import EXPRESSIONS
 
 console = Console()
@@ -90,10 +91,11 @@ def run_automatic_mode(port):
     console.print("[dim]Ctrl+C para voltar ao menu.[/dim]\n")
 
     poll_interval = int(os.environ.get("CLAWDIO_POLL_INTERVAL", "300"))
-    watcher = JsonlWatcher()
+    accounts = load_accounts()  # CLAWDIO_ACCOUNTS="Label=dir;Label2=dir2" (max 2)
+    watcher = JsonlWatcher(accounts[0].projects_dir)
     watcher.start()
     try:
-        daemon_core.run_automatic(poll_interval, watcher)
+        daemon_core.run_automatic(poll_interval, watcher, accounts=accounts)
     except KeyboardInterrupt:
         pass
     finally:

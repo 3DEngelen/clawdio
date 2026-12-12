@@ -2,24 +2,31 @@ import os
 import json
 import re
 
-def get_claude_token():
+def get_claude_token(config_dir=None):
     """
     Tries to find the Claude Code access token from standard credential locations.
+
+    With `config_dir` (a CLAUDE_CONFIG_DIR-style folder, for a second account)
+    only that folder's .credentials.json is consulted: falling back to the
+    standard locations would silently serve another account's token.
     """
-    home = os.path.expanduser("~")
-    candidates = [
-        os.path.join(home, ".claude", ".credentials.json")
-    ]
-    
-    # Windows specific paths
-    localappdata = os.environ.get("LOCALAPPDATA")
-    if localappdata:
-        candidates.append(os.path.join(localappdata, "Claude", ".credentials.json"))
-        
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        candidates.append(os.path.join(appdata, "Claude", ".credentials.json"))
-        
+    if config_dir:
+        candidates = [os.path.join(os.path.expanduser(config_dir), ".credentials.json")]
+    else:
+        home = os.path.expanduser("~")
+        candidates = [
+            os.path.join(home, ".claude", ".credentials.json")
+        ]
+
+        # Windows specific paths
+        localappdata = os.environ.get("LOCALAPPDATA")
+        if localappdata:
+            candidates.append(os.path.join(localappdata, "Claude", ".credentials.json"))
+
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            candidates.append(os.path.join(appdata, "Claude", ".credentials.json"))
+
     for path in candidates:
         if not os.path.exists(path):
             continue

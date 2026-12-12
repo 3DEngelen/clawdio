@@ -93,6 +93,26 @@ The daemon reads the following environment variables (can also use a `.env` file
 
 ---
 
+## Two accounts (optional)
+
+The daemon can serve up to two Claude accounts (for example personal and work) in the same payload. Each account is a short label plus a Claude config directory (`CLAUDE_CONFIG_DIR` style) and has its own token (`<dir>/.credentials.json`, with no fallback to other accounts' tokens), JSONL watcher (`<dir>/projects`), usage estimator and activity.
+
+* **GUI:** Settings page, two rows of label + config folder. Leave the second row empty for a single account.
+* **CLI / env:** `CLAWDIO_ACCOUNTS="Pessoal=~/.claude;Trabalho=~/.claude-work"` (separate accounts with `;`). Unset means one account on `~/.claude`, exactly as before.
+
+`/api/status` keeps the flat fields (`s, sr, w, wr, act, ok, st, ...`) for account 1 and adds `lbl` (labels are cut to 8 characters). Account 2 is a nested optional object:
+
+```json
+{ "s": 12, "sr": 140, "w": 30, "wr": 5000, "act": "idle", "ok": true, "st": false, "lbl": "Pessoal",
+  "a2": { "lbl": "Trabalho", "s": 55, "sr": 90, "w": 41, "wr": 3000, "act": "building", "ok": true, "st": false } }
+```
+
+With one account the JSON is the same as before (no `lbl`, no `a2`). A logged-out or failing second account shows `"ok": false` in `a2` only. Mock-daemon testing: serve the payload above from `/api/status` to exercise the `a2` case.
+
+Tests: `pip install pytest` then `python -m pytest tests` from this folder.
+
+---
+
 ## License
 
 This project is open source. See [`LICENSE`](../LICENSE) in the repository root (MIT).

@@ -10,6 +10,7 @@ import server
 import discovery
 from jsonl_watcher import JsonlWatcher
 from usage_estimator import UsageEstimator
+from accounts import Account, MAX_ACCOUNTS, display_labels, load_accounts
 
 # Setup logging
 logging.basicConfig(
@@ -24,127 +25,165 @@ def bootstrap(port):
     server_thread.start()
     discovery.start_discovery_server(http_port=port, discovery_port=52944)
 
-def run_automatic(poll_interval, watcher, stop_event=None):
-    """
-    Real-usage loop: pushes local activity (from the JSONL watcher) every second
-    and polls the real Anthropic API for token usage every `poll_interval` seconds.
+class AccountPoller:
+    """Everything the daemon tracks for ONE Claude account: its token, API
+    polling/backoff state, usage estimator and local activity watcher. The
+    account index (0 = flat payload fields, 1 = nested `a2`) decides where its
+    state lands in the shared server state, so one account failing never
+    touches the other."""
 
-    Blocks until KeyboardInterrupt when `stop_event` is None (CLI usage). When a
-    `threading.Event` is passed (GUI usage), the loop returns as soon as it's set
-    instead of relying on a KeyboardInterrupt that a background thread never gets.
-    """
-    last_api_fetch_time = 0
-    last_valid_data = None
-    rate_limit_backoff = 0
-    # In-memory only, scoped to this run_automatic() invocation -- see
-    # usage_estimator.py for why we don't persist calibration across
-    # restarts. Calibrated on every clean API success, consulted whenever
-    # auth is missing/expired so the UI has *something* better than a
-    # frozen/blank gauge while still knowing to prompt for login.
-    usage_estimator = UsageEstimator()
+    def __init__(self, account, index, poll_interval, watcher,
+                 token_fn=None, collector_factory=ClaudeCollector):
+        self.account = account
+        self.slot = index + 1  # server.update_state(account=...)
+        self.poll_interval = poll_interval
+        self.watcher = watcher
+        self.token_fn = token_fn or (lambda: get_claude_token(account.config_dir))
+        self.collector_factory = collector_factory
+        self.last_api_fetch_time = 0
+        self.last_valid_data = None
+        self.rate_limit_backoff = 0
+        self.last_logged_activity = None
+        # In-memory only, scoped to this poller -- see usage_estimator.py for
+        # why we don't persist calibration across restarts. Calibrated on
+        # every clean API success, consulted whenever auth is missing/expired
+        # so the UI has *something* better than a frozen/blank gauge while
+        # still knowing to prompt for login.
+        self.usage_estimator = UsageEstimator(account.projects_dir)
+        self._tag = f"[{account.label}] " if index > 0 and account.label else ("[acct 2] " if index > 0 else "")
 
-    def _apply_estimate(payload):
+    def _publish(self, payload):
+        server.update_state(payload, account=self.slot)
+
+    def _apply_estimate(self, payload):
         """Merges a best-effort jsonl-derived estimate into `payload` in
         place, if (and only if) a usable calibration exists for at least
         one of session/weekly. Never fabricates a value -- see
         UsageEstimator.estimate()."""
-        estimate = usage_estimator.estimate()
+        estimate = self.usage_estimator.estimate()
         if estimate:
             payload.update(estimate)
             payload["src"] = "jsonl_estimate"
-            logging.info(f"Using JSONL-derived usage estimate (no valid API token): {estimate}")
+            logging.info(f"{self._tag}Using JSONL-derived usage estimate (no valid API token): {estimate}")
         return payload
 
-    def fetch_api_data():
-        nonlocal last_api_fetch_time, last_valid_data, rate_limit_backoff
-        token = get_claude_token()
+    def due(self, now=None):
+        now = time.time() if now is None else now
+        effective = self.rate_limit_backoff if self.rate_limit_backoff > 0 else self.poll_interval
+        return now - self.last_api_fetch_time >= effective
+
+    def fetch(self):
+        token = self.token_fn()
         if not token:
-            logging.error("No token found. Please run 'claude login'.")
+            logging.error(f"{self._tag}No token found. Please run 'claude login'.")
             payload = {"ok": False, "st": False, "err": "no_token"}
-            _apply_estimate(payload)
-            server.update_state(payload)
+            self._apply_estimate(payload)
+            self._publish(payload)
             return False
 
-        collector = ClaudeCollector(token)
-        logging.info("Fetching usage from API...")
+        collector = self.collector_factory(token)
+        logging.info(f"{self._tag}Fetching usage from API...")
         data, wait_time = collector.fetch_usage()
 
-        last_api_fetch_time = time.time()
+        self.last_api_fetch_time = time.time()
 
         if data:
             # We got data! Even if there's an error, pass the token percentages down
             payload = data.copy()
             payload["ok"] = True
             payload["st"] = False
-            payload["pi"] = poll_interval
+            payload["pi"] = self.poll_interval
 
             if data.get("error") == "rate_limit":
-                rate_limit_backoff = max(wait_time if wait_time > 0 else 120, 60)
-                logging.warning(f"API Rate limited. Backing off for {rate_limit_backoff}s")
+                self.rate_limit_backoff = max(wait_time if wait_time > 0 else 120, 60)
+                logging.warning(f"{self._tag}API Rate limited. Backing off for {self.rate_limit_backoff}s")
                 payload["err"] = "rate_limit"
                 if "s" not in payload:
-                    _apply_estimate(payload)
+                    self._apply_estimate(payload)
             elif data.get("error") == "token_expired":
-                rate_limit_backoff = wait_time if wait_time > 0 else 60
+                self.rate_limit_backoff = wait_time if wait_time > 0 else 60
                 payload["ok"] = False
                 payload["err"] = "token_expired"
-                _apply_estimate(payload)
+                self._apply_estimate(payload)
             else:
-                rate_limit_backoff = 0
+                self.rate_limit_backoff = 0
                 payload["err"] = None  # Clear any stuck error!
                 payload["src"] = "api"
-                logging.info(f"API Updated: {data}")
+                logging.info(f"{self._tag}API Updated: {data}")
                 # Clean, successful, non-erroring fetch -- this is exactly
                 # the "real" data point the estimator calibrates against.
-                usage_estimator.calibrate(data)
+                self.usage_estimator.calibrate(data)
 
-            server.update_state(payload)
-            last_valid_data = payload
+            self._publish(payload)
+            self.last_valid_data = payload
             return True
 
+        self.rate_limit_backoff = wait_time if wait_time > 0 else 60
+        if self.last_valid_data:
+            self._publish({"st": True, "ok": True})
         else:
-            rate_limit_backoff = wait_time if wait_time > 0 else 60
-            if last_valid_data:
-                server.update_state({"st": True, "ok": True})
+            self._publish({"ok": False, "st": False, "err": "api_error"})
+        return False
+
+    def push_activity(self):
+        activity = self.watcher.get_activity()
+        if activity != self.last_logged_activity:
+            if self.last_logged_activity is not None:
+                logging.info(f"{self._tag}Local Activity Changed: {activity}")
+            self.last_logged_activity = activity
+        self._publish({"act": activity, "det": self.watcher.get_detail()})
+
+    def tick(self):
+        self.push_activity()
+        if self.due():
+            self.fetch()
+
+
+def run_automatic(poll_interval, watcher, stop_event=None, accounts=None):
+    """
+    Real-usage loop: pushes local activity (from the JSONL watcher) every second
+    and polls the real Anthropic API for token usage every `poll_interval` seconds.
+
+    `watcher` is account 1's JSONL watcher. `accounts` (see accounts.py) is the
+    optional account list; a second entry gets its own watcher, token, estimator
+    and polling state, published as the nested `a2` object. Without it this is
+    the original single-account loop.
+
+    Blocks until KeyboardInterrupt when `stop_event` is None (CLI usage). When a
+    `threading.Event` is passed (GUI usage), the loop returns as soon as it's set
+    instead of relying on a KeyboardInterrupt that a background thread never gets.
+    """
+    accounts = list(accounts or [Account()])[:MAX_ACCOUNTS]
+    server.configure_accounts(display_labels(accounts))
+
+    pollers = [AccountPoller(accounts[0], 0, poll_interval, watcher)]
+    extra_watchers = []
+    for i, acc in enumerate(accounts[1:], start=1):
+        w = JsonlWatcher(acc.projects_dir)
+        w.start()
+        extra_watchers.append(w)
+        pollers.append(AccountPoller(acc, i, poll_interval, w))
+
+    try:
+        # Try initial fetch
+        for p in pollers:
+            p.fetch()
+
+        # Main loop updates local state frequently and polls API infrequently
+        while stop_event is None or not stop_event.is_set():
+            for p in pollers:
+                p.tick()
+
+            # Loop at high frequency (1s) to push local activity updates fast.
+            # wait() on the stop_event doubles as an interruptible sleep, so a GUI
+            # stop request lands within 1s instead of waiting out the full sleep.
+            if stop_event is not None:
+                stop_event.wait(1)
             else:
-                server.update_state({"ok": False, "st": False, "err": "api_error"})
-            return False
-
-    # Try initial fetch
-    fetch_api_data()
-
-    last_logged_activity = None
-
-    # Main loop updates local state frequently and polls API infrequently
-    while stop_event is None or not stop_event.is_set():
-        # 1. Update activity from local JSONL watcher
-        current_activity = watcher.get_activity()
-        current_detail = watcher.get_detail()
-
-        if current_activity != last_logged_activity:
-            if last_logged_activity is not None:
-                logging.info(f"Local Activity Changed: {current_activity}")
-            last_logged_activity = current_activity
-
-        server.update_state({"act": current_activity, "det": current_detail})
-
-        # 2. Check if it's time to poll the API again
-        now = time.time()
-        time_since_fetch = now - last_api_fetch_time
-
-        # Use backoff if we were rate limited, otherwise normal interval
-        effective_interval = rate_limit_backoff if rate_limit_backoff > 0 else poll_interval
-
-        if time_since_fetch >= effective_interval:
-            fetch_api_data()
-
-        # Loop at high frequency (1s) to push local activity updates fast.
-        # wait() on the stop_event doubles as an interruptible sleep, so a GUI
-        # stop request lands within 1s instead of waiting out the full sleep.
-        if stop_event is not None:
-            stop_event.wait(1)
-        else:
-            time.sleep(1)
+                time.sleep(1)
+    finally:
+        for w in extra_watchers:
+            w.stop()
 
 def main():
     load_dotenv()
@@ -160,10 +199,11 @@ def main():
     bootstrap(port)
 
     # Start JSONL Watcher for real-time local activity detection
-    watcher = JsonlWatcher()
+    accounts = load_accounts()
+    watcher = JsonlWatcher(accounts[0].projects_dir)
     watcher.start()
 
-    run_automatic(poll_interval, watcher)
+    run_automatic(poll_interval, watcher, accounts=accounts)
 
 if __name__ == "__main__":
     try:
