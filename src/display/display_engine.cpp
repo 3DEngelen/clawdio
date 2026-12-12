@@ -10,6 +10,7 @@
 #include "../state/app_state.h"
 
 #include <string.h>
+#include <stdlib.h>
 
 // =============================================================
 // Display Engine Implementation — Dirty-Region Compositor
@@ -189,6 +190,8 @@ void DisplayEngine::init() {
     _sprite_back  = SpriteAlloc::alloc_display_buffer();
     if (!_sprite_front || !_sprite_back) {
         LOG_DISP("Sprite buffers unavailable; mascot disabled");
+        free(_sprite_front);
+        free(_sprite_back);
         _sprite_front = _sprite_back = nullptr;
     }
     

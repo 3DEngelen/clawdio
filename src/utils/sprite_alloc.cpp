@@ -43,11 +43,3 @@ uint16_t *SpriteAlloc::alloc_decode_buffer() {
     return _finish(malloc(frame_bytes()), "decode");
 #endif
 }
-
-uint16_t *SpriteAlloc::alloc_back_buffer_psram() {
-#if SPRITE_ALLOC_HAS_PSRAM
-    return _finish(heap_caps_malloc(frame_bytes(), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), "back (psram)");
-#else
-    return alloc_display_buffer();
-#endif
-}

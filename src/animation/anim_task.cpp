@@ -19,13 +19,6 @@ static uint16_t *_decode_buf = nullptr;
 static void _anim_task_fn(void *param) {
     LOG_ANIM("Animation Task started on Core %d", xPortGetCoreID());
     
-    _decode_buf = SpriteAlloc::alloc_decode_buffer();
-    if (!_decode_buf) {
-        LOG_ANIM("Decode buffer alloc failed; animation task stopping");
-        vTaskDelete(NULL);
-        return;
-    }
-
     AnimEngine::init();
     AnimScheduler::init();
     SpriteManager::init();
@@ -63,6 +56,12 @@ static void _anim_task_fn(void *param) {
 }
 
 void AnimTask::start() {
+    // Allocate here, before the WiFi/API tasks start, while the heap is unfragmented.
+    _decode_buf = SpriteAlloc::alloc_decode_buffer();
+    if (!_decode_buf) {
+        LOG_ANIM("Decode buffer alloc failed; animation disabled");
+        return;
+    }
     xTaskCreatePinnedToCore(
         _anim_task_fn,
         "anim_task",

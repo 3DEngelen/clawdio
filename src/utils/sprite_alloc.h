@@ -22,10 +22,8 @@ namespace SpriteAlloc {
     // Returns nullptr on failure.
     uint16_t *alloc_decode_buffer();
 
-    // Fallback if internal RAM is too tight on a PSRAM board: call this for
-    // the back buffer instead of alloc_display_buffer(). It is not DMA-capable,
-    // so the caller must memcpy into the DMA-capable front buffer before
-    // each blit (extra copy per frame).
-    uint16_t *alloc_back_buffer_psram();
+    // Documented fallback (not implemented): if internal RAM is too tight on
+    // a PSRAM board, the back buffer can move to PSRAM at the cost of a
+    // memcpy into a DMA-capable buffer before each blit.
 
 } // namespace SpriteAlloc
