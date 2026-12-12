@@ -111,6 +111,10 @@ M5GFX board autodetect does not work on the test Core2 v1.3: reading PMIC regist
 What `src/display/panel_m5gfx.cpp` does instead:
 - `Wire.begin(21, 22)`; write LDO2 to 3.3 V (reg 0x28 high nibble) and enable LDO2 (reg 0x12 bit 2). LDO2 feeds both LCD logic and the backlight.
 - Backlight: LDO2 voltage 2.5 V to 3.3 V (reg 0x28 high nibble); 0 clears reg 0x12 bit 2. Fades are coarse.
-- LCD reset (behind the PMIC) is **not driven**. The panel relies on the state the bootloader leaves it in. A full unplug/replug cold start is still unverified; if the screen stays blank after a cold start, add the reset via the PMIC GPIO or a PMIC-independent path.
+- LCD reset (behind the PMIC) is **not driven**. After a full shutdown and power-up the panel still initialised and showed the picture (checked 2026-12-12), so no reset is needed on this unit.
 - Other Core2 units (AXP192 with ID 0x03, AXP2101) are untested with this path; it writes only regs 0x28 and 0x12.
 - Touch, IMU, battery and the rest of the PMIC stay out of scope.
+
+### Test unit hardware fault (2026-12-12)
+
+After a normal shutdown the test unit'"'"'s **backlight stopped working** and did not recover (USB charge, 6 s button reset, and M5Stack'"'"'s own factory firmware via EasyLoader all fail to light it). The panel is alive: SPI status reads "display on, sleep out", and the image is visible with a flashlight. The PMIC at 0x34 returns static register contents (status registers never change, reg 0x12 is read-only). Treat this unit as faulty hardware for backlight tests; visual checks can be done under a flashlight. Re-run the cold-start and backlight checks (including dimming) on a healthy unit, and then see whether M5GFX autodetect works there, in which case the explicit config can become a fallback behind a build flag.
