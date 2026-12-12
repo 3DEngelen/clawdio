@@ -1,0 +1,57 @@
+﻿ets Jul 2?ets Jul 29 2019 12:21:46
+
+rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)
+configsip: 0, SPIWP:0xee
+clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00,wp_drv:0x00
+mode:DIO, clock div:2
+load:0x3fff0030,len:1184
+load:0x40078000,len:13232
+load:0x40080400,len:3028
+entry 0x400805e4
+[   455][I][esp32-hal-psram.c:96] psramInit(): PSRAM enabled
+[     496][MAIN  ] === Claude Code Companion ===
+[     496][MAIN  ] Firmware v1.0.0
+[     496][MAIN  ] ESP32 Super Mini + GC9A01 240x240
+[     506][MAIN  ] Free heap: 284936 bytes
+[     507][MAIN  ] Initializing display...
+[     507][DISP  ] Initializing M5GFX display...
+[   517][I][esp32-hal-i2c.c:75] i2cInit(): Initialising I2C Master: sda=21 scl=22 freq=400000
+[     528][DISP  ] PMIC id=0x0C
+[     806][DISP  ] M5GFX init=1 size=320x240
+[     806][DISP  ] Gauge renderer initialized
+[     806][DISP  ] Text renderer initialized (5x7 font)
+[     817][DISP  ] Display Engine initialized
+[     817][MAIN  ] Playing boot animation...
+[    4807][MAIN  ] Free heap after display: 157568 bytes
+[    4808][MAIN  ] Starting FreeRTOS tasks...
+[    4808][DISP  ] Display Task started on Core 0
+[    4811][ANIM  ] Animation Task started on Core 0
+[    4819][ANIM  ] Animation Engine initialized
+[    4819][ANIM  ] Scheduler initialized (blink=4634ms, idle=29119ms)
+[    4829][SPR   ] Sprite Manager initialized
+[    4829][SPR   ] Frame size: 176x176 = 61952 bytes
+[    4850][DISP  ] Background rendered
+[    4811][STATE ] Logic Task started on Core 1
+[    4860][STATE ] State Machine initialized
+[  4860][E][Preferences.cpp:50] begin(): nvs_open failed: NOT_FOUND
+[    4874][STATE ] Transition: BOOT -> CONNECTING_WIFI
+[    4874][ANIM  ] Base animation set to: 6
+[    4874][ANIM  ] Playing: 6 (pri=5, loop=1)
+[    4812][WIFI  ] WiFi Task started on Core 1
+[    4812][API   ] API Task started on Core 1
+[    4890][API   ] API Client initialized
+[    4890][API   ] Default Endpoint: http://192.168.1.100:52943/api/status
+[    4812][MAIN  ] All tasks started
+[    4901][MAIN  ] Free heap after tasks: 97576 bytes
+[    4912][MAIN  ] === Boot complete ===
+[    4978][WIFI  ] WiFi Manager initialized
+[    4980][WIFI  ] Connecting to: your-wifi-ssid
+[    5021][DISP  ] Background rendered
+[  7407][W][WiFiGeneric.cpp:1062] _eventCallback(): Reason: 201 - NO_AP_FOUND
+[    9497][ANIM  ] Playing: 3 (pri=2, loop=0)
+[    9498][ANIM  ] Auto-blink triggered
+[  9841][W][WiFiGeneric.cpp:1062] _eventCallback(): Reason: 201 - NO_AP_FOUND
+[   10150][ANIM  ] Finished: 3
+[   10151][ANIM  ] Playing: 6 (pri=5, loop=1)
+[ 12275][W][WiFiGeneric.cpp:1062] _eventCallback(): Reason: 201 - NO_AP_FOUND
+
