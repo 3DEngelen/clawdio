@@ -240,6 +240,7 @@ void DisplayEngine::play_boot_animation() {
         delay(15);
     }
     Panel::set_backlight(0);
+    _current_brightness = 0;  // update() fades up to the state's target
     
     // Clear screen again for normal UI
     Panel::fill_screen(COLOR_BLACK);
@@ -429,7 +430,9 @@ void DisplayEngine::set_usage_visible(bool visible) {
     }
 }
 
+// Only sets the target: update() (display task) fades towards it. Writing the
+// backlight here too made it jump to the target and then back to the old level
+// before the fade, and called the panel from the logic task.
 void DisplayEngine::set_brightness(uint8_t brightness) {
     _target_brightness = brightness;
-    Panel::set_backlight(brightness);
 }
