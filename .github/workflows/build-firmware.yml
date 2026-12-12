@@ -37,6 +37,7 @@ jobs:
         run: cp src/config/secrets.example.h src/config/secrets.h
 
       - name: Build ${{ matrix.env }}
+        shell: bash
         run: pio run -e ${{ matrix.env }} | tee build.log
 
       - name: Size summary

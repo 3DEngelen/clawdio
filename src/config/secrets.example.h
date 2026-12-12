@@ -7,7 +7,7 @@
 // own values. secrets.h is gitignored and must never be committed.
 // =============================================================
 
-#define WIFI_SSID       "your-wifi-ssid"
+#define WIFI_SSID       "YOUR_WIFI_SSID"
 #define WIFI_PASSWORD   "your-wifi-password"
 
 // API endpoint — the local daemon's HTTP server (host running ClawdIO Desktop / cli.py).
