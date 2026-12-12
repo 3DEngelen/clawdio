@@ -1,5 +1,5 @@
-#include "gc9a01.h"
-#include "../config/pins.h"
+#include "panel.h"
+#include "board_pins.h"
 #include "../config/config.h"
 #include "../utils/debug.h"
 
@@ -137,7 +137,7 @@ static void _send_init_sequence() {
 
 // --- Public API ---
 
-void GC9A01::init() {
+void Panel::init() {
     LOG_DISP("Initializing GC9A01 display...");
     
     // Configure GPIO
@@ -185,7 +185,7 @@ void GC9A01::init() {
     LOG_DISP("GC9A01 initialized OK");
 }
 
-void GC9A01::reset() {
+void Panel::reset() {
     digitalWrite(PIN_TFT_RST, HIGH);
     delay(10);
     digitalWrite(PIN_TFT_RST, LOW);
@@ -194,7 +194,7 @@ void GC9A01::reset() {
     delay(120);
 }
 
-void GC9A01::set_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
+void Panel::set_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
     uint8_t col_data[] = { 
         (uint8_t)(x0 >> 8), (uint8_t)(x0 & 0xFF),
         (uint8_t)(x1 >> 8), (uint8_t)(x1 & 0xFF)
@@ -209,7 +209,7 @@ void GC9A01::set_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
     _write_command(0x2C);                     // Memory Write
 }
 
-void GC9A01::push_pixels(const uint16_t *data, uint32_t count) {
+void Panel::push_pixels(const uint16_t *data, uint32_t count) {
     _cs_low();
     _dc_data();
     
@@ -222,7 +222,7 @@ void GC9A01::push_pixels(const uint16_t *data, uint32_t count) {
     _cs_high();
 }
 
-void GC9A01::push_pixels_dma(const uint16_t *data, uint32_t count) {
+void Panel::push_pixels_dma(const uint16_t *data, uint32_t count) {
     // For now, use blocking SPI. ESP32-S2 DMA can be added later
     // by using spi_device_queue_trans()
     // NOTE: must go through transfer16() like push_pixels() — transferBytes()
@@ -238,11 +238,11 @@ void GC9A01::push_pixels_dma(const uint16_t *data, uint32_t count) {
     _cs_high();
 }
 
-void GC9A01::wait_dma() {
+void Panel::wait_dma() {
     // Placeholder — blocking mode doesn't need waiting
 }
 
-void GC9A01::fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) {
+void Panel::fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color) {
     if (x >= SCREEN_WIDTH || y >= SCREEN_HEIGHT) return;
     if (x + w > SCREEN_WIDTH) w = SCREEN_WIDTH - x;
     if (y + h > SCREEN_HEIGHT) h = SCREEN_HEIGHT - y;
@@ -262,11 +262,11 @@ void GC9A01::fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t 
     _cs_high();
 }
 
-void GC9A01::fill_screen(uint16_t color) {
+void Panel::fill_screen(uint16_t color) {
     fill_rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, color);
 }
 
-void GC9A01::draw_pixel(uint16_t x, uint16_t y, uint16_t color) {
+void Panel::draw_pixel(uint16_t x, uint16_t y, uint16_t color) {
     if (x >= SCREEN_WIDTH || y >= SCREEN_HEIGHT) return;
     set_window(x, y, x, y);
     
@@ -276,7 +276,7 @@ void GC9A01::draw_pixel(uint16_t x, uint16_t y, uint16_t color) {
     _cs_high();
 }
 
-void GC9A01::set_backlight(uint8_t brightness) {
+void Panel::set_backlight(uint8_t brightness) {
     if (PIN_TFT_BL >= 0) {
         ledcWrite(BL_PWM_CHANNEL, brightness);
     }

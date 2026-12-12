@@ -1,5 +1,5 @@
 #include "icons.h"
-#include "gc9a01.h"
+#include "panel.h"
 #include "../config/config.h"
 
 // =============================================================
@@ -77,7 +77,7 @@ void Icons::draw_wifi(int16_t x, int16_t y, uint8_t status) {
     for (uint8_t row = 0; row < 12; row++) {
         for (uint8_t col = 0; col < 12; col++) {
             uint16_t px_color = icon[row][col] ? color : COLOR_BLACK;
-            GC9A01::draw_pixel(x + col, y + row, px_color);
+            Panel::draw_pixel(x + col, y + row, px_color);
         }
     }
 }

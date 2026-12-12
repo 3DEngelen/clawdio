@@ -1,5 +1,5 @@
 #include "gauge_renderer.h"
-#include "gc9a01.h"
+#include "panel.h"
 #include "../config/config.h"
 #include "../utils/math_utils.h"
 #include "../utils/debug.h"
@@ -194,8 +194,8 @@ void GaugeRenderer::render_full(float percentage) {
                 } else if (!is_valid && start_idx != -1) {
                     // Push the segment
                     uint16_t seg_len = i - start_idx;
-                    GC9A01::set_window(bbox_x0 + start_idx, y, bbox_x0 + i - 1, y);
-                    GC9A01::push_pixels(&_line_buf[start_idx], seg_len);
+                    Panel::set_window(bbox_x0 + start_idx, y, bbox_x0 + i - 1, y);
+                    Panel::push_pixels(&_line_buf[start_idx], seg_len);
                     start_idx = -1;
                 }
             }

@@ -1,5 +1,5 @@
 #include "display_engine.h"
-#include "gc9a01.h"
+#include "panel.h"
 #include "gauge_renderer.h"
 #include "text_renderer.h"
 #include "icons.h"
@@ -51,7 +51,7 @@ static bool _usage_visible = true;
 
 static void _render_background() {
     // Fill screen with black — only done once at boot
-    GC9A01::fill_screen(COLOR_BLACK);
+    Panel::fill_screen(COLOR_BLACK);
     LOG_DISP("Background rendered");
 }
 
@@ -68,10 +68,10 @@ static void _render_mascot() {
     int16_t y_pos = _focus_mode ? 56 : SPRITE_Y;
     
     // Blit front buffer to display
-    GC9A01::set_window(SPRITE_X, y_pos, 
+    Panel::set_window(SPRITE_X, y_pos, 
                        SPRITE_X + SPRITE_WIDTH - 1, 
                        y_pos + SPRITE_HEIGHT - 1);
-    GC9A01::push_pixels_dma(_sprite_front, SPRITE_WIDTH * SPRITE_HEIGHT);
+    Panel::push_pixels_dma(_sprite_front, SPRITE_WIDTH * SPRITE_HEIGHT);
 }
 
 static void _render_percentage() {
@@ -159,7 +159,7 @@ static void _render_notification() {
 
 void DisplayEngine::init() {
     // Initialize subsystems
-    GC9A01::init();
+    Panel::init();
     GaugeRenderer::init();
     TextRenderer::init();
     
@@ -177,10 +177,10 @@ void DisplayEngine::init() {
 
 void DisplayEngine::play_boot_animation() {
     // Turn off backlight
-    GC9A01::set_backlight(0);
+    Panel::set_backlight(0);
     
     // Clear screen to black
-    GC9A01::fill_screen(COLOR_BLACK);
+    Panel::fill_screen(COLOR_BLACK);
     
     // Draw "by:" above the logo
     int16_t logo_x = (SCREEN_WIDTH - LOGO_WIDTH) / 2;
@@ -189,31 +189,31 @@ void DisplayEngine::play_boot_animation() {
     TextRenderer::draw_string(GAUGE_CENTER_X, logo_y - 20, "by:", COLOR_TEXT_SECONDARY, true, 2);
     
     // Push logo to screen
-    GC9A01::set_window(logo_x, logo_y, logo_x + LOGO_WIDTH - 1, logo_y + LOGO_HEIGHT - 1);
+    Panel::set_window(logo_x, logo_y, logo_x + LOGO_WIDTH - 1, logo_y + LOGO_HEIGHT - 1);
     
     // We can't pass progmem array directly to DMA without copying to RAM on ESP32 sometimes, 
-    // but the `push_pixels_dma` in gc9a01.cpp actually uses blocking SPI transfer16, so it's safe.
-    GC9A01::push_pixels_dma(logo_anthrive_data, LOGO_WIDTH * LOGO_HEIGHT);
+    // but the `push_pixels_dma` in panel_gc9a01.cpp actually uses blocking SPI transfer16, so it's safe.
+    Panel::push_pixels_dma(logo_anthrive_data, LOGO_WIDTH * LOGO_HEIGHT);
     
     // Fade in
     for (int i = 0; i <= 255; i += 5) {
-        GC9A01::set_backlight(i);
+        Panel::set_backlight(i);
         delay(20);
     }
-    GC9A01::set_backlight(255);
+    Panel::set_backlight(255);
     
     // Hold
     delay(2000);
     
     // Fade out
     for (int i = 255; i >= 0; i -= 5) {
-        GC9A01::set_backlight(i);
+        Panel::set_backlight(i);
         delay(15);
     }
-    GC9A01::set_backlight(0);
+    Panel::set_backlight(0);
     
     // Clear screen again for normal UI
-    GC9A01::fill_screen(COLOR_BLACK);
+    Panel::fill_screen(COLOR_BLACK);
 }
 
 void DisplayEngine::mark_dirty(display_layer_t layer) {
@@ -286,7 +286,7 @@ void DisplayEngine::update() {
         } else {
             _current_brightness = max((int)_current_brightness - 3, (int)_target_brightness);  // slower fade down
         }
-        GC9A01::set_backlight(_current_brightness);
+        Panel::set_backlight(_current_brightness);
     }
 }
 
@@ -401,5 +401,5 @@ void DisplayEngine::set_usage_visible(bool visible) {
 
 void DisplayEngine::set_brightness(uint8_t brightness) {
     _target_brightness = brightness;
-    GC9A01::set_backlight(brightness);
+    Panel::set_backlight(brightness);
 }

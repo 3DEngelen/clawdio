@@ -1,0 +1,72 @@
+#pragma once
+
+// =============================================================
+// C3 board layout — ESP32-C3 + GC9A01 240x240 round display
+// =============================================================
+
+// --- Display ---
+#define SCREEN_WIDTH       240
+#define SCREEN_HEIGHT      240
+#define SCREEN_RADIUS      120   // Round display
+
+// GC9A01 Memory Access Control (command 0x36) — controls mirror/rotate + BGR/RGB.
+// If the mascot/text appear mirrored or rotated on your physical panel, this is
+// the only thing that fixes it (panel COG orientation varies by manufacturing batch;
+// wiring/pin numbers are not the cause). Try other values, reflash, and see which
+// one produces upright, non-mirrored output:
+//   0x08 (current)      no mirror/rotate, BGR order
+//   0x48                mirror X
+//   0x88                mirror Y
+//   0xC8                mirror X+Y (180° rotate)
+//   0x28 / 0x68 / 0xA8 / 0xE8   row/column exchange (90°/270° rotate variants)
+// If colors look wrong (e.g. red/blue swapped) even after the mascot color fix,
+// try clearing the BGR bit instead: 0x00, 0x40, 0x80, 0xC0, ...
+#define DISPLAY_MADCTL     0x48
+
+// --- Sprite ---
+#define SPRITE_WIDTH       128
+#define SPRITE_HEIGHT      128
+#define SPRITE_FRAMES      8     // Frames per animation
+#define SPRITE_BPP         2     // Bytes per pixel (RGB565)
+#define SPRITE_FRAME_BYTES (SPRITE_WIDTH * SPRITE_HEIGHT * SPRITE_BPP)  // 32768
+
+// Sprite position (centered horizontally, center vertically)
+#define SPRITE_X           ((SCREEN_WIDTH  - SPRITE_WIDTH)  / 2)   // 56
+#define SPRITE_Y           75
+
+// --- UI Layout ---
+// Gauge arc
+#define GAUGE_CENTER_X       120
+#define GAUGE_CENTER_Y       120
+#define GAUGE_RADIUS_OUTER   116
+#define GAUGE_RADIUS_INNER   108
+#define GAUGE_ARC_START_DEG  225.0f   // Start angle (degrees)
+#define GAUGE_ARC_END_DEG    495.0f   // End angle (270° sweep)
+#define GAUGE_ARC_SWEEP_DEG  270.0f
+
+// Top texts
+// 7D weekly badge sits above USAGE_TEXT_Y: at y=14 the visible circle still
+// gives ~43px half-width (r=120, dy=~106..112), way more than the ~20px
+// half-width "7D 100%" needs at scale 1, and it stays above (outside) the
+// clear_region _render_percentage() uses (which starts at USAGE_TEXT_Y=25).
+#define WEEKLY_BADGE_Y        14
+#define USAGE_TEXT_Y         25
+#define PCT_TEXT_Y           40
+// PCT_TEXT_Y draws at scale 4 (28px tall), ending at row 67 — mascot starts
+// at SPRITE_Y=75, leaving only 7px (exactly one text row) before it. 68 is
+// the highest value that touches neither the percentage digits above nor
+// the mascot below.
+#define USED_TEXT_Y          68
+
+// Bottom texts
+// Mascot bottom edge is SPRITE_Y+SPRITE_HEIGHT-1 = 202. Timer/notification
+// must start below that with a few px of margin so the mascot's frequent
+// per-animation-frame redraw never erases them.
+#define TIMER_TEXT_Y         206
+#define NOTIF_TEXT_Y         216
+
+// WiFi icon
+#define WIFI_ICON_X          20
+#define WIFI_ICON_Y          16
+#define WIFI_ICON_SIZE       12
+

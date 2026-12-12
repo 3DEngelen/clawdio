@@ -3,11 +3,11 @@
 #include <stdint.h>
 
 // =============================================================
-// GC9A01 Display Driver — Low-level SPI interface
+// Panel Display Driver — Low-level SPI interface
 // 240×240 Round LCD
 // =============================================================
 
-namespace GC9A01 {
+namespace Panel {
 
     // Initialize display hardware (SPI, GPIO, send init sequence)
     void init();
@@ -40,4 +40,4 @@ namespace GC9A01 {
     // Set backlight brightness (0-255, uses PWM)
     void set_backlight(uint8_t brightness);
 
-} // namespace GC9A01
+} // namespace Panel

@@ -1,5 +1,5 @@
 #include "text_renderer.h"
-#include "gc9a01.h"
+#include "panel.h"
 #include "../config/config.h"
 #include "../utils/debug.h"
 
@@ -233,7 +233,7 @@ void TextRenderer::draw_char(int16_t x, int16_t y, char c, uint16_t color, uint8
                         int16_t px = x + (col * scale) + sx;
                         int16_t py = y + (row * scale) + sy;
                         if (px >= 0 && px < SCREEN_WIDTH && py >= 0 && py < SCREEN_HEIGHT) {
-                            GC9A01::draw_pixel(px, py, color);
+                            Panel::draw_pixel(px, py, color);
                         }
                     }
                 }
@@ -262,5 +262,5 @@ void TextRenderer::draw_string(int16_t x, int16_t y, const char *text, uint16_t 
 }
 
 void TextRenderer::clear_region(int16_t x, int16_t y, uint16_t w, uint16_t h) {
-    GC9A01::fill_rect(x, y, w, h, COLOR_BLACK);
+    Panel::fill_rect(x, y, w, h, COLOR_BLACK);
 }
