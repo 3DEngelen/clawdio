@@ -10,9 +10,9 @@ Add a Core2 PlatformIO env next to the C3 env (`esp32-super-mini`). Keep the C3 
 
 | Area | Decision | Ticket |
 |---|---|---|
-| Library, board, power | `m5stack/M5Unified@^0.3.1` (brings M5GFX >= 0.3.1). Only `M5.begin()` and `M5.Display` are used. v1.3 has an AXP192; M5GFX autodetects the PMIC, so our code doesn't care. New `[env:m5stack-core2]`, `board = m5stack-core2`, `default_16MB.csv`, drop C3-only flags. | [Which library, board config and power setup](https://github.com/3DEngelen/clawdio/issues/2) |
+| Library, board, power | `m5stack/M5GFX@^0.3.1` only (no M5Unified). **Verified on device (2026-12-12): the test unit's PMIC at I2C 0x34 reports chip ID 0x0C, which M5GFX 0.3.1 and 0.2.x reject (autodetect and `BOARD_ID` both leave the display uninitialised, 0x0).** We configure an ILI9342 panel explicitly (see Core2 power below) instead of using `M5.begin()`/`M5.Display`. New `[env:m5stack-core2]`, `board = m5stack-core2`, `default_16MB.csv`, drop C3-only flags. | [Which library, board config and power setup](https://github.com/3DEngelen/clawdio/issues/2) |
 | Layout | Variant B (Split) on the full 320x240: 176 px mascot left, session gauge top-right, reset timer, small weekly gauge below, message line along the bottom. Values are starting points; the arcs are not anti-aliased, so judge small-arc sharpness on the device. | [What does the 320x240 layout look like?](https://github.com/3DEngelen/clawdio/issues/5) |
-| Display seam | `GC9A01::` becomes a compile-time `Panel` namespace with two backends picked per env by `build_src_filter`. Per-board `board_layout.h` / `board_pins.h` via `-I`. Spec-driven `GaugeRenderer` (`GaugeSpec`). `M5.begin()` runs in `Panel::init()` before WiFi starts. | [What crosses the display seam](https://github.com/3DEngelen/clawdio/issues/8) |
+| Display seam | `GC9A01::` becomes a compile-time `Panel` namespace with two backends picked per env by `build_src_filter`. Per-board `board_layout.h` / `board_pins.h` via `-I`. Spec-driven `GaugeRenderer` (`GaugeSpec`). `Panel::init()` (explicit panel config + PMIC power setup) runs in `setup()` before WiFi starts. | [What crosses the display seam](https://github.com/3DEngelen/clawdio/issues/8) |
 | Sprites | Checked-in headers. Core2 set in `assets/generated/core2/` at 176 px, C3 stays at 128 px. `build_sprites.py --board core2\|c3` wrapper. Buffers allocated at runtime (display buffers in internal DMA RAM, RLE decode buffer in PSRAM). | [How are Core2 sprites generated](https://github.com/3DEngelen/clawdio/issues/7) |
 | Baseline | Upstream does not build as-is: delete `src/src/` and `assets/assets/`, make `src/config/secrets.h` ignored. Then the C3 builds (flash 82%, RAM 43%). | [Does the upstream C3 firmware build cleanly](https://github.com/3DEngelen/clawdio/issues/4) |
 | Emulators | Only partly. Compile-only CI for both envs is the backbone. Host-native fake-panel tests and a Wokwi C3 smoke test are optional follow-ups. The daemon path is tested on the real Core2. | [Can both boards be integration-tested in an emulator?](https://github.com/3DEngelen/clawdio/issues/3) |
@@ -44,7 +44,7 @@ Each step is sized for one build session. Steps 1 to 3 touch only the C3 side an
 
 **4. Core2 sprites.** Add `assets/converter/build_sprites.py --board core2|c3` (frame size table 176 / 128). Generate `assets/generated/core2/`. Add `-I assets/generated[/core2]` to each env and make `sprite_data.cpp` include bare names. Done when: the C3 sprite output is byte-identical to before, and the Core2 set exists (about 4 MB binary).
 
-**5. Core2 backend and first boot.** Add `[env:m5stack-core2]`, `src/boards/core2/`, `display/panel_m5gfx.cpp` (`M5.begin(cfg)` in `Panel::init()`, `reset()` no-op, `swap=false`, DMA from internal RAM). Check `main.cpp` starts the display task, or waits for `Panel::init()`, before WiFi; add a `Board::init()` in `setup()` if not. Done when: on the real device the screen lights, a colour fill and the boot logo show, and serial output is captured.
+**5. Core2 backend and first boot.** Add `[env:m5stack-core2]`, `src/boards/core2/`, `display/panel_m5gfx.cpp` (explicit `lgfx::Panel_ILI9342` + `Bus_SPI` on VSPI: SCLK 18, MOSI 23, MISO 38, DC 15, CS 5, 40 MHz, invert on; `reset()` no-op; `swap=false`; DMA from internal RAM). Check `main.cpp` starts the display task, or waits for `Panel::init()`, before WiFi; add a `Board::init()` in `setup()` if not. **Done on device**, boot log in `docs/ports/core2-boot.log`. Done when: on the real device the screen lights, a colour fill and the boot logo show, and serial output is captured.
 
 **6. Core2 layout on device.** Wire the two-arc Split layout from the layout ticket, mascot at 176 px, timer, message line, focus mode. Tune on the device: check small-arc sharpness (the weekly arc is r=30, w=6); if too jagged, try anti-aliasing or M5GFX arc primitives behind `GaugeSpec`. Check the backlight fades (only about 32 real steps). Done when: every state animation and both arcs look right in the checklist's visuals group.
 
@@ -103,3 +103,14 @@ Protocol, `token_data_t`, `state_machine.cpp` and the single-instance animation 
 - Backlight fades are visibly stepped (about 32 hardware steps).
 - Arcs are not anti-aliased and the weekly arc is small. Judge on the device.
 - Every display call must come from a single task.
+
+## Core2 power and display setup (found on the device)
+
+M5GFX board autodetect does not work on the test Core2 v1.3: reading PMIC register 0x03 at I2C 0x34 returns `0x0C`, while M5GFX accepts only `0x03` (AXP192) or `0x4A` (AXP2101), so `Display.init()` fails silently (size 0x0). Fixed-board (`-DBOARD_ID=2`) stops with "PMIC unreadable". M5GFX/M5Unified 0.2.x fail too. The PMIC register map above 0x2F reads as zero, so this is not a full AXP192 register set.
+
+What `src/display/panel_m5gfx.cpp` does instead:
+- `Wire.begin(21, 22)`; write LDO2 to 3.3 V (reg 0x28 high nibble) and enable LDO2 (reg 0x12 bit 2). LDO2 feeds both LCD logic and the backlight.
+- Backlight: LDO2 voltage 2.5 V to 3.3 V (reg 0x28 high nibble); 0 clears reg 0x12 bit 2. Fades are coarse.
+- LCD reset (behind the PMIC) is **not driven**. The panel relies on the state the bootloader leaves it in. A full unplug/replug cold start is still unverified; if the screen stays blank after a cold start, add the reset via the PMIC GPIO or a PMIC-independent path.
+- Other Core2 units (AXP192 with ID 0x03, AXP2101) are untested with this path; it writes only regs 0x28 and 0x12.
+- Touch, IMU, battery and the rest of the PMIC stay out of scope.
