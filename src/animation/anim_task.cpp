@@ -5,6 +5,7 @@
 #include "../display/display_engine.h"
 #include "../config/config.h"
 #include "../utils/debug.h"
+#include "../utils/sprite_alloc.h"
 
 #include <Arduino.h>
 
@@ -13,11 +14,18 @@
 // =============================================================
 
 // Frame decode buffer (single frame, used by animation task only)
-static uint16_t _decode_buf[SPRITE_WIDTH * SPRITE_HEIGHT];
+static uint16_t *_decode_buf = nullptr;
 
 static void _anim_task_fn(void *param) {
     LOG_ANIM("Animation Task started on Core %d", xPortGetCoreID());
     
+    _decode_buf = SpriteAlloc::alloc_decode_buffer();
+    if (!_decode_buf) {
+        LOG_ANIM("Decode buffer alloc failed; animation task stopping");
+        vTaskDelete(NULL);
+        return;
+    }
+
     AnimEngine::init();
     AnimScheduler::init();
     SpriteManager::init();

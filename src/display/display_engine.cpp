@@ -5,6 +5,7 @@
 #include "icons.h"
 #include "../config/config.h"
 #include "../utils/debug.h"
+#include "../utils/sprite_alloc.h"
 #include "../sprites/logo_anthrive.h"
 #include "../state/app_state.h"
 
@@ -18,10 +19,9 @@
 static bool _dirty[LAYER_COUNT];
 
 // --- Double-buffered sprite data ---
-static uint16_t _sprite_buf_a[SPRITE_WIDTH * SPRITE_HEIGHT];
-static uint16_t _sprite_buf_b[SPRITE_WIDTH * SPRITE_HEIGHT];
-static uint16_t *_sprite_front = _sprite_buf_a;
-static uint16_t *_sprite_back  = _sprite_buf_b;
+// Allocated in DisplayEngine::init() via SpriteAlloc.
+static uint16_t *_sprite_front = nullptr;
+static uint16_t *_sprite_back  = nullptr;
 static volatile bool _sprite_ready = false;
 
 // --- Cached UI state ---
@@ -76,7 +76,7 @@ static void _render_gauge() {
 }
 
 static void _render_mascot() {
-    if (!_sprite_ready) return;
+    if (!_sprite_ready || !_sprite_front) return;
     
     // Focus mode centers the mascot vertically (FOCUS_SPRITE_Y)
     int16_t y_pos = _focus_mode ? FOCUS_SPRITE_Y : SPRITE_Y;
@@ -184,8 +184,13 @@ void DisplayEngine::init() {
     TextRenderer::init();
     
     // Clear all buffers
-    memset(_sprite_buf_a, 0, sizeof(_sprite_buf_a));
-    memset(_sprite_buf_b, 0, sizeof(_sprite_buf_b));
+    // (alloc zero-fills)
+    _sprite_front = SpriteAlloc::alloc_display_buffer();
+    _sprite_back  = SpriteAlloc::alloc_display_buffer();
+    if (!_sprite_front || !_sprite_back) {
+        LOG_DISP("Sprite buffers unavailable; mascot disabled");
+        _sprite_front = _sprite_back = nullptr;
+    }
     
     // Mark all layers as dirty for initial render
     for (int i = 0; i < LAYER_COUNT; i++) {
@@ -318,8 +323,9 @@ void DisplayEngine::set_gauge_mode(uint8_t mode) {
 }
 
 void DisplayEngine::update_sprite(const uint16_t *frame_data) {
+    if (!_sprite_back) return;
     // Copy frame data into back buffer
-    memcpy(_sprite_back, frame_data, SPRITE_WIDTH * SPRITE_HEIGHT * sizeof(uint16_t));
+    memcpy(_sprite_back, frame_data, SpriteAlloc::frame_bytes());
     
     // Swap buffers (atomic pointer swap)
     uint16_t *tmp = _sprite_front;
