@@ -19,7 +19,7 @@ Thanks for considering a contribution! ClawdIO has two independent halves — pi
 
 ## Sprite pipeline (`assets/converter/`)
 
-New expressions/animations start as AI-generated art, then go through `assets/converter/sprite_converter.py` to crop, align, and RLE-compress into a firmware-ready header in `assets/generated/`. See the script's docstring for the expected input format.
+New expressions/animations start as AI-generated art, then go through `assets/converter/sprite_converter.py` to crop, align, and RLE-compress into a firmware-ready header in `assets/generated/`. Regenerate a board's full set with `python assets/converter/build_sprites.py --board c3|core2` (needs Python 3 and Pillow); the C3 set lives in `assets/generated/` and the Core2 set in `assets/generated/core2/`. See the converter's docstring for the expected input format.
 
 ## Pull requests
 

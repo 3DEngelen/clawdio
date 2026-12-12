@@ -5,34 +5,35 @@
 // Sprite Data
 // =============================================================
 // Real sprite sheets converted from imgs/*.png via
-// assets/converter/sprite_converter.py (see assets/generated/).
+// assets/converter/build_sprites.py (see assets/generated/). Each env puts its
+// board's sprite directory on the include path, hence the bare names.
 //
 // 3 states have no dedicated art yet (COMPILING, READING, SAD) and
 // fall back to a visually/semantically close sibling animation until
 // dedicated art is generated for them.
 // =============================================================
 
-#include "../../assets/generated/sprite_idle.h"
-#include "../../assets/generated/sprite_look_left.h"
-#include "../../assets/generated/sprite_look_right.h"
-#include "../../assets/generated/sprite_blink.h"
-#include "../../assets/generated/sprite_happy_eyes.h"
-#include "../../assets/generated/sprite_curious.h"
-#include "../../assets/generated/sprite_thinking.h"
-#include "../../assets/generated/sprite_working.h"
-#include "../../assets/generated/sprite_surprised.h"
-#include "../../assets/generated/sprite_cool.h"
-#include "../../assets/generated/sprite_happy.h"
-#include "../../assets/generated/sprite_jumping_joy.h"
-#include "../../assets/generated/sprite_celebration.h"
-#include "../../assets/generated/sprite_love.h"
-#include "../../assets/generated/sprite_low_tokens.h"
-#include "../../assets/generated/sprite_ending.h"
-#include "../../assets/generated/sprite_overloaded.h"
-#include "../../assets/generated/sprite_angry.h"
-#include "../../assets/generated/sprite_error.h"
-#include "../../assets/generated/sprite_sleeping.h"
-#include "../../assets/generated/sprite_yawning.h"
+#include "sprite_idle.h"
+#include "sprite_look_left.h"
+#include "sprite_look_right.h"
+#include "sprite_blink.h"
+#include "sprite_happy_eyes.h"
+#include "sprite_curious.h"
+#include "sprite_thinking.h"
+#include "sprite_working.h"
+#include "sprite_surprised.h"
+#include "sprite_cool.h"
+#include "sprite_happy.h"
+#include "sprite_jumping_joy.h"
+#include "sprite_celebration.h"
+#include "sprite_love.h"
+#include "sprite_low_tokens.h"
+#include "sprite_ending.h"
+#include "sprite_overloaded.h"
+#include "sprite_angry.h"
+#include "sprite_error.h"
+#include "sprite_sleeping.h"
+#include "sprite_yawning.h"
 
 const sprite_sheet_t* sprite_get_sheet(anim_id_t anim_id) {
     switch (anim_id) {
