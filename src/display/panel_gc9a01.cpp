@@ -194,6 +194,9 @@ void Panel::reset() {
     delay(120);
 }
 
+void Panel::begin_write() {}
+void Panel::end_write() {}
+
 void Panel::set_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
     uint8_t col_data[] = { 
         (uint8_t)(x0 >> 8), (uint8_t)(x0 & 0xFF),

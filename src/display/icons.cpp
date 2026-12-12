@@ -73,6 +73,7 @@ void Icons::draw_wifi(int16_t x, int16_t y, uint8_t status) {
             break;
     }
     
+    Panel::begin_write();
     // Draw pixel by pixel (small 12×12 icon, fast enough)
     for (uint8_t row = 0; row < 12; row++) {
         for (uint8_t col = 0; col < 12; col++) {
@@ -80,4 +81,5 @@ void Icons::draw_wifi(int16_t x, int16_t y, uint8_t status) {
             Panel::draw_pixel(x + col, y + row, px_color);
         }
     }
+    Panel::end_write();
 }

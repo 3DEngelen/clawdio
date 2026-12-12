@@ -211,8 +211,6 @@ static const uint8_t _font_5x7[] PROGMEM = {
     0x08, 0x04, 0x08, 0x10, 0x08,
 };
 
-// Line buffer for text rendering
-static uint16_t _text_line_buf[SCREEN_WIDTH];
 
 void TextRenderer::init() {
     LOG_DISP("Text renderer initialized (5x7 font)");
@@ -222,6 +220,8 @@ void TextRenderer::draw_char(int16_t x, int16_t y, char c, uint16_t color, uint8
     if (c < FONT_FIRST || c > FONT_LAST) return;
     
     uint16_t idx = (c - FONT_FIRST) * FONT_WIDTH;
+
+    Panel::begin_write();
     
     for (uint8_t col = 0; col < FONT_WIDTH; col++) {
         uint8_t column_data = pgm_read_byte(&_font_5x7[idx + col]);
@@ -240,6 +240,8 @@ void TextRenderer::draw_char(int16_t x, int16_t y, char c, uint16_t color, uint8
             }
         }
     }
+
+    Panel::end_write();
 }
 
 uint16_t TextRenderer::string_width(const char *text, uint8_t scale) {
@@ -254,11 +256,13 @@ void TextRenderer::draw_string(int16_t x, int16_t y, const char *text, uint16_t 
         x = x - w / 2;
     }
     
+    Panel::begin_write();
     while (*text) {
         draw_char(x, y, *text, color, scale);
         x += FONT_WIDTH * scale + FONT_SPACING * scale;
         text++;
     }
+    Panel::end_write();
 }
 
 void TextRenderer::clear_region(int16_t x, int16_t y, uint16_t w, uint16_t h) {

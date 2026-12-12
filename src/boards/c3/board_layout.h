@@ -35,20 +35,34 @@
 #define SPRITE_Y           75
 
 // --- UI Layout ---
-// Gauge arc
-#define GAUGE_CENTER_X       120
-#define GAUGE_CENTER_Y       120
-#define GAUGE_RADIUS_OUTER   116
-#define GAUGE_RADIUS_INNER   108
-#define GAUGE_ARC_START_DEG  225.0f   // Start angle (degrees)
-#define GAUGE_ARC_END_DEG    495.0f   // End angle (270° sweep)
-#define GAUGE_ARC_SWEEP_DEG  270.0f
+// Horizontal center of the centered text column (percentage, timer, messages)
+#define TEXT_CENTER_X        120
+
+// Session (5h) gauge arc
+#define GAUGE_SESSION_CENTER_X       120
+#define GAUGE_SESSION_CENTER_Y       120
+#define GAUGE_SESSION_RADIUS_OUTER   116
+#define GAUGE_SESSION_RADIUS_INNER   108
+#define GAUGE_SESSION_START_DEG      225.0f   // Start angle (degrees)
+#define GAUGE_SESSION_SWEEP_DEG      270.0f   // End angle is start + sweep (495)
+
+// Weekly (7d) gauge arc. The C3 has no room for one: the weekly value is a
+// text badge instead. A board with a weekly arc sets HAS_WEEKLY_ARC to 1 and
+// defines GAUGE_WEEKLY_{CENTER_X,CENTER_Y,RADIUS_OUTER,RADIUS_INNER,START_DEG,SWEEP_DEG}.
+#define HAS_WEEKLY_ARC       0
+
+// Focus mode (mascot centered, text larger)
+#define FOCUS_SPRITE_Y       56    // (SCREEN_HEIGHT - SPRITE_HEIGHT) / 2
+#define FOCUS_NOTIF_Y        188   // Below the focus-mode mascot (56 + 128 = 184)
+#define FOCUS_WIFI_X         114
+#define FOCUS_WIFI_Y         30
 
 // Top texts
 // 7D weekly badge sits above USAGE_TEXT_Y: at y=14 the visible circle still
 // gives ~43px half-width (r=120, dy=~106..112), way more than the ~20px
 // half-width "7D 100%" needs at scale 1, and it stays above (outside) the
 // clear_region _render_percentage() uses (which starts at USAGE_TEXT_Y=25).
+#define WEEKLY_BADGE_X       120
 #define WEEKLY_BADGE_Y        14
 #define USAGE_TEXT_Y         25
 #define PCT_TEXT_Y           40

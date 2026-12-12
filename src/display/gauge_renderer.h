@@ -20,6 +20,18 @@ namespace GaugeRenderer {
         GAUGE_MODE_BREATHING      // Gentle pulse for IDLE
     } gauge_mode_t;
 
+    // Geometry of one arc. Angles: 0 = top, clockwise; the arc covers
+    // start_deg .. start_deg + sweep_deg.
+    struct GaugeSpec {
+        int16_t center_x;
+        int16_t center_y;
+        int16_t radius_outer;
+        int16_t radius_inner;
+        float   start_deg;
+        float   sweep_deg;
+        bool    animated;   // Follow the dynamic mode (spinner, pulse, ...)
+    };
+
     // Initialize gauge renderer (pre-compute lookup tables)
     void init();
 
@@ -29,14 +41,10 @@ namespace GaugeRenderer {
     // Call periodically to animate dynamic modes. Returns true if redraw needed.
     bool tick();
 
-    // Render the gauge arc directly to the display
-    // Parameters:
+    // Render a gauge arc directly to the display
+    //   spec        - Arc geometry
     //   percentage  - Fill level (0.0 to 1.0)
-    //   prev_pct    - Previous percentage (to optimize partial redraws)
-    void render(float percentage, float prev_pct = -1.0f);
-
-    // Render full gauge (background + fill)
-    void render_full(float percentage);
+    void render(const GaugeSpec &spec, float percentage);
 
     // Get gauge color for a given percentage
     uint16_t get_color(float percentage);

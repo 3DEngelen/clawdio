@@ -15,6 +15,12 @@ namespace Panel {
     // Reset display via RST pin
     void reset();
     
+    // Bracket a burst of draw calls (set_window/push_pixels/fill_rect/draw_pixel).
+    // Backends that hold the bus for the whole burst override this; calls may
+    // nest. Must be paired, from the single display task. No-ops on GC9A01.
+    void begin_write();
+    void end_write();
+
     // Set drawing window (column/row address)
     void set_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1);
     

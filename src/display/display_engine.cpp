@@ -26,7 +26,6 @@ static volatile bool _sprite_ready = false;
 
 // --- Cached UI state ---
 static float    _gauge_pct = 0.0f;
-static float    _gauge_prev_pct = -1.0f;
 static char     _pct_text[16] = "0%";
 static char     _timer_text[32] = "";
 static char     _notification_text[32] = "";
@@ -55,23 +54,40 @@ static void _render_background() {
     LOG_DISP("Background rendered");
 }
 
+static const GaugeRenderer::GaugeSpec SESSION_GAUGE_SPEC = {
+    GAUGE_SESSION_CENTER_X, GAUGE_SESSION_CENTER_Y,
+    GAUGE_SESSION_RADIUS_OUTER, GAUGE_SESSION_RADIUS_INNER,
+    GAUGE_SESSION_START_DEG, GAUGE_SESSION_SWEEP_DEG,
+    true
+};
+
+#if HAS_WEEKLY_ARC
+static const GaugeRenderer::GaugeSpec WEEKLY_GAUGE_SPEC = {
+    GAUGE_WEEKLY_CENTER_X, GAUGE_WEEKLY_CENTER_Y,
+    GAUGE_WEEKLY_RADIUS_OUTER, GAUGE_WEEKLY_RADIUS_INNER,
+    GAUGE_WEEKLY_START_DEG, GAUGE_WEEKLY_SWEEP_DEG,
+    false
+};
+#endif
+
 static void _render_gauge() {
     if (_focus_mode) return;
-    GaugeRenderer::render(_gauge_pct, _gauge_prev_pct);
-    _gauge_prev_pct = _gauge_pct;
+    GaugeRenderer::render(SESSION_GAUGE_SPEC, _gauge_pct);
 }
 
 static void _render_mascot() {
     if (!_sprite_ready) return;
     
-    // In focus mode, center vertically: (240-128)/2 = 56
-    int16_t y_pos = _focus_mode ? 56 : SPRITE_Y;
+    // Focus mode centers the mascot vertically (FOCUS_SPRITE_Y)
+    int16_t y_pos = _focus_mode ? FOCUS_SPRITE_Y : SPRITE_Y;
     
     // Blit front buffer to display
+    Panel::begin_write();
     Panel::set_window(SPRITE_X, y_pos, 
                        SPRITE_X + SPRITE_WIDTH - 1, 
                        y_pos + SPRITE_HEIGHT - 1);
     Panel::push_pixels_dma(_sprite_front, SPRITE_WIDTH * SPRITE_HEIGHT);
+    Panel::end_write();
 }
 
 static void _render_percentage() {
@@ -79,10 +95,10 @@ static void _render_percentage() {
     // Clear previous text areas. Height is capped at SPRITE_Y so this never
     // paints over the mascot's top edge on frames where only this layer
     // (not the mascot) is dirty.
-    TextRenderer::clear_region(GAUGE_CENTER_X - 60, USAGE_TEXT_Y, 120, SPRITE_Y - USAGE_TEXT_Y);
+    TextRenderer::clear_region(TEXT_CENTER_X - 60, USAGE_TEXT_Y, 120, SPRITE_Y - USAGE_TEXT_Y);
     if (!_usage_visible) return;
 
-    TextRenderer::draw_string(GAUGE_CENTER_X, USAGE_TEXT_Y, "5H USAGE", COLOR_TEXT_DIM, true, 1);
+    TextRenderer::draw_string(TEXT_CENTER_X, USAGE_TEXT_Y, "5H USAGE", COLOR_TEXT_DIM, true, 1);
 
     // Choose color based on percentage string (very basic parsing)
     // Same thresholds as GaugeRenderer::get_color() and the SAD/LOW_TOKENS
@@ -93,26 +109,30 @@ static void _render_percentage() {
     else if (val >= g_app_data.tokens.warning_pct) color = COLOR_GAUGE_YELLOW;
     
     // Draw text
-    TextRenderer::draw_string(GAUGE_CENTER_X, PCT_TEXT_Y, _pct_text, color, true, 4);
+    TextRenderer::draw_string(TEXT_CENTER_X, PCT_TEXT_Y, _pct_text, color, true, 4);
     
     // Draw Used
-    TextRenderer::draw_string(GAUGE_CENTER_X, USED_TEXT_Y, "Used", COLOR_TEXT_PRIMARY, true, 1);
+    TextRenderer::draw_string(TEXT_CENTER_X, USED_TEXT_Y, "Used", COLOR_TEXT_PRIMARY, true, 1);
 }
 
 static void _render_timer() {
     if (_focus_mode || _timer_text[0] == '\0') return;
     
-    TextRenderer::clear_region(GAUGE_CENTER_X - 70, TIMER_TEXT_Y, 140, 10);
+    TextRenderer::clear_region(TEXT_CENTER_X - 70, TIMER_TEXT_Y, 140, 10);
     
     char full_text[64];
     snprintf(full_text, sizeof(full_text), "Reset: %s", _timer_text);
-    TextRenderer::draw_string(GAUGE_CENTER_X, TIMER_TEXT_Y, full_text, COLOR_TEXT_PRIMARY, true, 1);
+    TextRenderer::draw_string(TEXT_CENTER_X, TIMER_TEXT_Y, full_text, COLOR_TEXT_PRIMARY, true, 1);
 }
 
 static void _render_weekly_badge() {
     if (_focus_mode) return;
+#if HAS_WEEKLY_ARC
+    GaugeRenderer::render(WEEKLY_GAUGE_SPEC, _weekly_pct_cached / 100.0f);
+    return;
+#endif
 
-    TextRenderer::clear_region(GAUGE_CENTER_X - 45, WEEKLY_BADGE_Y, 90, 9);
+    TextRenderer::clear_region(WEEKLY_BADGE_X - 45, WEEKLY_BADGE_Y, 90, 9);
 
     // Same thresholds as _render_percentage()/GaugeRenderer::get_color(), kept
     // at scale 1 with a dim base color so it never competes with the primary number.
@@ -120,7 +140,7 @@ static void _render_weekly_badge() {
     if (_weekly_pct_cached >= g_app_data.tokens.low_pct) color = COLOR_GAUGE_RED;
     else if (_weekly_pct_cached >= g_app_data.tokens.warning_pct) color = COLOR_GAUGE_YELLOW;
 
-    TextRenderer::draw_string(GAUGE_CENTER_X, WEEKLY_BADGE_Y, _weekly_badge_text, color, true, 1);
+    TextRenderer::draw_string(WEEKLY_BADGE_X, WEEKLY_BADGE_Y, _weekly_badge_text, color, true, 1);
 }
 
 static void _render_wifi_icon() {
@@ -131,7 +151,7 @@ static void _render_wifi_icon() {
     // a centered spot near the top instead, which the round bezel doesn't
     // clip and which stays clear of the mascot (starts at y=56 there).
     if (_focus_mode) {
-        Icons::draw_wifi(GAUGE_CENTER_X - 6, 30, _wifi_status);
+        Icons::draw_wifi(FOCUS_WIFI_X, FOCUS_WIFI_Y, _wifi_status);
     } else {
         Icons::draw_wifi(WIFI_ICON_X, WIFI_ICON_Y, _wifi_status);
     }
@@ -142,17 +162,17 @@ static void _render_notification() {
     // The mascot ends at Y=184 (56 + 128). So we put the text safely at Y=188
     // to avoid overlapping the mascot, while still being high enough
     // to fit the round screen edges.
-    int16_t y_pos = _focus_mode ? 188 : NOTIF_TEXT_Y;
+    int16_t y_pos = _focus_mode ? FOCUS_NOTIF_Y : NOTIF_TEXT_Y;
     // Clear rect must track y_pos — it used to be pinned to NOTIF_TEXT_Y
     // regardless of focus mode, so rotating focus-mode messages (drawn at
     // y=188) never got cleared and stacked on top of each other.
     uint16_t clear_h = _focus_mode ? 20 : 30;
 
-    TextRenderer::clear_region(GAUGE_CENTER_X - 100, y_pos, 200, clear_h);
+    TextRenderer::clear_region(TEXT_CENTER_X - 100, y_pos, 200, clear_h);
     const char* text = _focus_mode ? _focus_text : _notification_text;
     if (text[0] == '\0') return;
 
-    TextRenderer::draw_string(GAUGE_CENTER_X, y_pos, text, _focus_mode ? COLOR_WHITE : COLOR_TEXT_PRIMARY, true, _focus_mode ? 2 : 1);
+    TextRenderer::draw_string(TEXT_CENTER_X, y_pos, text, _focus_mode ? COLOR_WHITE : COLOR_TEXT_PRIMARY, true, _focus_mode ? 2 : 1);
 }
 
 // --- Public API ---
@@ -186,14 +206,16 @@ void DisplayEngine::play_boot_animation() {
     int16_t logo_x = (SCREEN_WIDTH - LOGO_WIDTH) / 2;
     int16_t logo_y = (SCREEN_HEIGHT - LOGO_HEIGHT) / 2;
     
-    TextRenderer::draw_string(GAUGE_CENTER_X, logo_y - 20, "by:", COLOR_TEXT_SECONDARY, true, 2);
+    TextRenderer::draw_string(SCREEN_WIDTH / 2, logo_y - 20, "by:", COLOR_TEXT_SECONDARY, true, 2);
     
     // Push logo to screen
+    Panel::begin_write();
     Panel::set_window(logo_x, logo_y, logo_x + LOGO_WIDTH - 1, logo_y + LOGO_HEIGHT - 1);
     
     // We can't pass progmem array directly to DMA without copying to RAM on ESP32 sometimes, 
     // but the `push_pixels_dma` in panel_gc9a01.cpp actually uses blocking SPI transfer16, so it's safe.
     Panel::push_pixels_dma(logo_anthrive_data, LOGO_WIDTH * LOGO_HEIGHT);
+    Panel::end_write();
     
     // Fade in
     for (int i = 0; i <= 255; i += 5) {

@@ -11,9 +11,6 @@
 // Gauge Renderer Implementation
 // =============================================================
 
-// Pre-computed squared radii
-static uint32_t _r_outer_sq;
-static uint32_t _r_inner_sq;
 
 // Line buffer for rendering arc segments
 static uint16_t _line_buf[SCREEN_WIDTH];
@@ -24,11 +21,7 @@ static uint32_t _anim_ticks = 0;
 static uint32_t _last_tick_ms = 0;
 
 void GaugeRenderer::init() {
-    _r_outer_sq = (uint32_t)GAUGE_RADIUS_OUTER * GAUGE_RADIUS_OUTER;
-    _r_inner_sq = (uint32_t)GAUGE_RADIUS_INNER * GAUGE_RADIUS_INNER;
-    
-    LOG_DISP("Gauge renderer initialized (r_in=%d, r_out=%d)", 
-             GAUGE_RADIUS_INNER, GAUGE_RADIUS_OUTER);
+    LOG_DISP("Gauge renderer initialized");
 }
 
 uint16_t GaugeRenderer::get_color(float percentage) {
@@ -61,37 +54,43 @@ bool GaugeRenderer::tick() {
     return false;
 }
 
-void GaugeRenderer::render_full(float percentage) {
+void GaugeRenderer::render(const GaugeSpec &spec, float percentage) {
     if (_current_mode == GAUGE_MODE_OFF) return;
+    const gauge_mode_t mode = spec.animated ? _current_mode : GAUGE_MODE_NORMAL;
+    const float arc_start = spec.start_deg;
+    const float arc_sweep = spec.sweep_deg;
+    const float arc_end   = arc_start + arc_sweep;
+    const uint32_t r_outer_sq = (uint32_t)spec.radius_outer * spec.radius_outer;
+    const uint32_t r_inner_sq = (uint32_t)spec.radius_inner * spec.radius_inner;
 
     // Default normal values
-    float fill_start = GAUGE_ARC_START_DEG;
-    float fill_end = GAUGE_ARC_START_DEG + (GAUGE_ARC_SWEEP_DEG * percentage);
+    float fill_start = arc_start;
+    float fill_end = arc_start + (arc_sweep * percentage);
     uint16_t fill_color = get_color(percentage);
     
     // Override for dynamic modes
-    if (_current_mode == GAUGE_MODE_LOADING) {
-        float offset = fmod(_anim_ticks * 4.0f, GAUGE_ARC_SWEEP_DEG);
-        fill_start = GAUGE_ARC_START_DEG + offset;
+    if (mode == GAUGE_MODE_LOADING) {
+        float offset = fmod(_anim_ticks * 4.0f, arc_sweep);
+        fill_start = arc_start + offset;
         fill_end = fill_start + 45.0f; // 45 degree spinner
         fill_color = COLOR_GAUGE_YELLOW;
-    } else if (_current_mode == GAUGE_MODE_RADAR) {
-        float offset = fmod(_anim_ticks * 8.0f, GAUGE_ARC_SWEEP_DEG);
-        fill_start = GAUGE_ARC_START_DEG;
-        fill_end = GAUGE_ARC_START_DEG + offset;
+    } else if (mode == GAUGE_MODE_RADAR) {
+        float offset = fmod(_anim_ticks * 8.0f, arc_sweep);
+        fill_start = arc_start;
+        fill_end = arc_start + offset;
         fill_color = COLOR_GAUGE_ORANGE;
-    } else if (_current_mode == GAUGE_MODE_PULSE_BLUE) {
-        fill_end = GAUGE_ARC_END_DEG; // Full arc
+    } else if (mode == GAUGE_MODE_PULSE_BLUE) {
+        fill_end = arc_end; // Full arc
         // Pulse brightness (simple toggling or wave)
         float wave = (sin(_anim_ticks * 0.1f) + 1.0f) * 0.5f;
         uint8_t b = 15 + (uint8_t)(wave * 16.0f); // 15 to 31 in 5-bit blue
         fill_color = b; // Pure blue
-    } else if (_current_mode == GAUGE_MODE_PULSE_GREEN) {
-        fill_end = GAUGE_ARC_END_DEG; // Full arc
+    } else if (mode == GAUGE_MODE_PULSE_GREEN) {
+        fill_end = arc_end; // Full arc
         // Flash and fade
-        if (_anim_ticks > 20) fill_end = GAUGE_ARC_START_DEG; // disappear after 600ms
+        if (_anim_ticks > 20) fill_end = arc_start; // disappear after 600ms
         fill_color = COLOR_GAUGE_GREEN;
-    } else if (_current_mode == GAUGE_MODE_BREATHING) {
+    } else if (mode == GAUGE_MODE_BREATHING) {
         float wave = (sin(_anim_ticks * 0.05f) + 1.0f) * 0.5f; // 0.0 to 1.0 slowly
         // Dim the fill_color slightly (scale 50% to 100%)
         uint16_t c = fill_color;
@@ -109,10 +108,10 @@ void GaugeRenderer::render_full(float percentage) {
     
     // Bounding box for the gauge arc (outer ring area)
     // We only need to render the ring area, not the full screen
-    int16_t bbox_x0 = GAUGE_CENTER_X - GAUGE_RADIUS_OUTER;
-    int16_t bbox_y0 = GAUGE_CENTER_Y - GAUGE_RADIUS_OUTER;
-    int16_t bbox_x1 = GAUGE_CENTER_X + GAUGE_RADIUS_OUTER;
-    int16_t bbox_y1 = GAUGE_CENTER_Y + GAUGE_RADIUS_OUTER;
+    int16_t bbox_x0 = spec.center_x - spec.radius_outer;
+    int16_t bbox_y0 = spec.center_y - spec.radius_outer;
+    int16_t bbox_x1 = spec.center_x + spec.radius_outer;
+    int16_t bbox_y1 = spec.center_y + spec.radius_outer;
     
     // Clamp to screen
     if (bbox_x0 < 0) bbox_x0 = 0;
@@ -120,6 +119,8 @@ void GaugeRenderer::render_full(float percentage) {
     if (bbox_x1 >= SCREEN_WIDTH)  bbox_x1 = SCREEN_WIDTH - 1;
     if (bbox_y1 >= SCREEN_HEIGHT) bbox_y1 = SCREEN_HEIGHT - 1;
     
+    Panel::begin_write();
+
     // Render line by line
     bool pixel_valid[SCREEN_WIDTH];
     
@@ -128,27 +129,27 @@ void GaugeRenderer::render_full(float percentage) {
         bool has_arc_pixel = false;
         
         for (int16_t x = bbox_x0; x <= bbox_x1; x++) {
-            int32_t dx = x - GAUGE_CENTER_X;
-            int32_t dy = y - GAUGE_CENTER_Y;
+            int32_t dx = x - spec.center_x;
+            int32_t dy = y - spec.center_y;
             uint32_t d2 = dx * dx + dy * dy;
             
             uint16_t idx = x - bbox_x0;
             pixel_valid[idx] = false;
             
             // Check if pixel is in the arc ring
-            if (d2 >= _r_inner_sq && d2 <= _r_outer_sq) {
+            if (d2 >= r_inner_sq && d2 <= r_outer_sq) {
                 // Calculate angle (0° = top, clockwise)
                 float angle = MathUtils::fast_atan2_deg((float)dx, (float)(-dy));
                 
                 // Normalize angle for the arc range (225° to 495°)
-                while (angle < GAUGE_ARC_START_DEG) angle += 360.0f;
+                while (angle < arc_start) angle += 360.0f;
                 
-                if (angle >= GAUGE_ARC_START_DEG && angle <= GAUGE_ARC_END_DEG) {
+                if (angle >= arc_start && angle <= arc_end) {
                     pixel_valid[idx] = true;
                     has_arc_pixel = true;
                     
                     // Segment logic
-                    float rel_angle = angle - GAUGE_ARC_START_DEG;
+                    float rel_angle = angle - arc_start;
                     float seg_size = 9.0f; // 8 degree segment, 1 degree gap
                     float gap_size = 2.0f;
                     
@@ -157,10 +158,10 @@ void GaugeRenderer::render_full(float percentage) {
                     if (mod_angle < (seg_size - gap_size)) {
                         // Handle wrap-around for loading spinner
                         bool in_fill = false;
-                        if (fill_end > GAUGE_ARC_END_DEG) {
-                            float wrapped_end = GAUGE_ARC_START_DEG + (fill_end - GAUGE_ARC_END_DEG);
-                            in_fill = (angle >= fill_start && angle <= GAUGE_ARC_END_DEG) || 
-                                      (angle >= GAUGE_ARC_START_DEG && angle <= wrapped_end);
+                        if (fill_end > arc_end) {
+                            float wrapped_end = arc_start + (fill_end - arc_end);
+                            in_fill = (angle >= fill_start && angle <= arc_end) || 
+                                      (angle >= arc_start && angle <= wrapped_end);
                         } else {
                             in_fill = (angle >= fill_start && angle <= fill_end);
                         }
@@ -201,17 +202,6 @@ void GaugeRenderer::render_full(float percentage) {
             }
         }
     }
-}
 
-void GaugeRenderer::render(float percentage, float prev_pct) {
-    if (prev_pct < 0.0f) {
-        // Full render
-        render_full(percentage);
-        return;
-    }
-    
-    // Optimization: only redraw the changed portion of the arc
-    // For simplicity in v1, do a full redraw — the arc is only ~20px wide
-    // and only redraws when token % changes (~every 5s)
-    render_full(percentage);
+    Panel::end_write();
 }
