@@ -69,10 +69,17 @@
 // account there is no strip and nothing below moves. With the strip, the
 // mascot, gauges and right-column texts shift down by HEADER_CONTENT_DY so the
 // 176 px mascot (y 40..215) still fits above the message line (y 222).
+// The weekly arc centre moves to GAUGE_WEEKLY_CENTER_Y + HEADER_CONTENT_DY (210);
+// radius 30 reaches y 240, but its open bottom gap leaves only the arc ends
+// (about y 231) above the message line.
 // TODO(device): confirm 176 px fits under the strip (else 160 px sprites),
-// and that the weekly arc (centre y 210, clipped at the screen edge) looks right.
+// and that the weekly arc and divider look right.
 #define HAS_HEADER_STRIP     1
 #define HEADER_CONTENT_DY    20
+// Message line under a full-width divider, just below the shifted weekly arc ends.
+// TODO(device): tune; the divider may touch the arc ends.
+#define HEADER_NOTIF_Y       (GAUGE_WEEKLY_CENTER_Y + HEADER_CONTENT_DY + (GAUGE_WEEKLY_RADIUS_OUTER * 7) / 10 + 1)  // 232
+#define HEADER_DIVIDER_Y     (HEADER_NOTIF_Y - 2)   // 230
 #define HEADER_CLEAR_X       24    // strip redraw leaves the WiFi icon (x 8..19) alone
 #define HEADER_LABEL_X       76    // centre of the account label
 #define HEADER_LABEL_Y       12

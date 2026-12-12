@@ -57,7 +57,7 @@
 // Focus mode (mascot centered, text larger)
 #define FOCUS_SPRITE_X       SPRITE_X         // already centred on the round panel
 #define FOCUS_TEXT_CENTER_X  TEXT_CENTER_X
-#define FOCUS_SPRITE_Y       56   // (SCREEN_HEIGHT - SPRITE_HEIGHT) / 2
+#define FOCUS_SPRITE_Y       56    // (SCREEN_HEIGHT - SPRITE_HEIGHT) / 2
 #define FOCUS_NOTIF_Y        188   // Below the focus-mode mascot (56 + 128 = 184)
 #define FOCUS_WIFI_X         114
 #define FOCUS_WIFI_Y         30

@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
+#include "../state/accounts.h"   // ACCOUNT_LABEL_LEN
 
 #define HEADER_PULSE_PERIOD_MS 1200   // hidden-account dot: bright half, dim half
 
@@ -21,7 +22,7 @@ inline int16_t header_content_dy(uint8_t account_count, int16_t shift) {
     return header_strip_active(account_count) ? shift : 0;
 }
 
-// Copy the account label (at most 8 characters) into out; "ACCT n" if empty.
+// Copy the account label (at most ACCOUNT_LABEL_LEN characters) into out; "ACCT n" if empty.
 inline void header_label(char *out, size_t cap, const char *label, uint8_t index) {
     if (cap == 0) return;
     if (!label || !label[0]) {
@@ -29,7 +30,7 @@ inline void header_label(char *out, size_t cap, const char *label, uint8_t index
         return;
     }
     size_t n = 0;
-    while (label[n] && n < 8 && n + 1 < cap) { out[n] = label[n]; n++; }
+    while (label[n] && n < ACCOUNT_LABEL_LEN && n + 1 < cap) { out[n] = label[n]; n++; }
     out[n] = '\0';
 }
 

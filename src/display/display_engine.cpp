@@ -54,13 +54,13 @@ static bool _usage_visible = true;
 // Vertical shift of mascot/gauges/texts while the header strip shows. Stays 0
 // on boards without a strip, so the compiler drops it there.
 #if HAS_HEADER_STRIP
-static int16_t _dy = 0;
+static int16_t _content_dy = 0;
 static uint8_t     _hdr_count = 1;
 static uint8_t      _hdr_disp = 0;
 static char         _hdr_label[ACCOUNT_LABEL_LEN + 1] = "";
 static header_dot_t _hdr_dot = HDOT_OFF;
 #else
-static const int16_t _dy = 0;
+static const int16_t _content_dy = 0;
 #endif
 
 // --- Private helpers ---
@@ -72,7 +72,7 @@ static void _render_background() {
 }
 
 static GaugeRenderer::GaugeSpec _session_spec() {
-    return { GAUGE_SESSION_CENTER_X, (int16_t)(GAUGE_SESSION_CENTER_Y + _dy),
+    return { GAUGE_SESSION_CENTER_X, (int16_t)(GAUGE_SESSION_CENTER_Y + _content_dy),
              GAUGE_SESSION_RADIUS_OUTER, GAUGE_SESSION_RADIUS_INNER,
              GAUGE_SESSION_START_DEG, GAUGE_SESSION_SWEEP_DEG,
              true };
@@ -80,7 +80,7 @@ static GaugeRenderer::GaugeSpec _session_spec() {
 
 #if HAS_WEEKLY_ARC
 static GaugeRenderer::GaugeSpec _weekly_spec() {
-    return { GAUGE_WEEKLY_CENTER_X, (int16_t)(GAUGE_WEEKLY_CENTER_Y + _dy),
+    return { GAUGE_WEEKLY_CENTER_X, (int16_t)(GAUGE_WEEKLY_CENTER_Y + _content_dy),
              GAUGE_WEEKLY_RADIUS_OUTER, GAUGE_WEEKLY_RADIUS_INNER,
              GAUGE_WEEKLY_START_DEG, GAUGE_WEEKLY_SWEEP_DEG,
              false };
@@ -98,7 +98,7 @@ static void _render_mascot() {
     // Focus mode centres the mascot (FOCUS_SPRITE_X/Y); otherwise it sits
     // below the header strip when that shows.
     int16_t x_pos = _focus_mode ? FOCUS_SPRITE_X : SPRITE_X;
-    int16_t y_pos = _focus_mode ? FOCUS_SPRITE_Y : SPRITE_Y + _dy;
+    int16_t y_pos = _focus_mode ? FOCUS_SPRITE_Y : SPRITE_Y + _content_dy;
 
     // Blit front buffer to display
     Panel::begin_write();
@@ -114,10 +114,10 @@ static void _render_percentage() {
     // Clear previous text areas. Height (PCT_CLEAR_H) comes from the board layout so this never
     // paints over the mascot's top edge on frames where only this layer
     // (not the mascot) is dirty.
-    TextRenderer::clear_region(TEXT_CENTER_X - 60, USAGE_TEXT_Y + _dy, 120, PCT_CLEAR_H);
+    TextRenderer::clear_region(TEXT_CENTER_X - 60, USAGE_TEXT_Y + _content_dy, 120, PCT_CLEAR_H);
     if (!_usage_visible) return;
 
-    TextRenderer::draw_string(TEXT_CENTER_X, USAGE_TEXT_Y + _dy, "5H USAGE", COLOR_TEXT_DIM, true, 1);
+    TextRenderer::draw_string(TEXT_CENTER_X, USAGE_TEXT_Y + _content_dy, "5H USAGE", COLOR_TEXT_DIM, true, 1);
 
     // Choose color based on percentage string (very basic parsing)
     // Same thresholds as GaugeRenderer::get_color() and the SAD/LOW_TOKENS
@@ -128,20 +128,20 @@ static void _render_percentage() {
     else if (val >= g_app_data.tokens.warning_pct) color = COLOR_GAUGE_YELLOW;
     
     // Draw text
-    TextRenderer::draw_string(TEXT_CENTER_X, PCT_TEXT_Y + _dy, _pct_text, color, true, 4);
+    TextRenderer::draw_string(TEXT_CENTER_X, PCT_TEXT_Y + _content_dy, _pct_text, color, true, 4);
 
     // Draw Used
-    TextRenderer::draw_string(TEXT_CENTER_X, USED_TEXT_Y + _dy, "Used", COLOR_TEXT_PRIMARY, true, 1);
+    TextRenderer::draw_string(TEXT_CENTER_X, USED_TEXT_Y + _content_dy, "Used", COLOR_TEXT_PRIMARY, true, 1);
 }
 
 static void _render_timer() {
     if (_focus_mode || _timer_text[0] == '\0') return;
     
-    TextRenderer::clear_region(TEXT_CENTER_X - TIMER_CLEAR_W / 2, TIMER_TEXT_Y + _dy, TIMER_CLEAR_W, 10);
+    TextRenderer::clear_region(TEXT_CENTER_X - TIMER_CLEAR_W / 2, TIMER_TEXT_Y + _content_dy, TIMER_CLEAR_W, 10);
 
     char full_text[64];
     snprintf(full_text, sizeof(full_text), "Reset: %s", _timer_text);
-    TextRenderer::draw_string(TEXT_CENTER_X, TIMER_TEXT_Y + _dy, full_text, COLOR_TEXT_PRIMARY, true, 1);
+    TextRenderer::draw_string(TEXT_CENTER_X, TIMER_TEXT_Y + _content_dy, full_text, COLOR_TEXT_PRIMARY, true, 1);
 }
 
 static void _render_weekly_badge() {
@@ -164,10 +164,10 @@ static void _render_weekly_badge() {
 
 #if HAS_HEADER_STRIP
 static void _fill_dot(int16_t cx, int16_t cy, int16_t r, uint16_t color) {
-    for (int16_t dy = -r; dy <= r; dy++) {
+    for (int16_t row = -r; row <= r; row++) {
         int16_t half = 0;
-        while ((half + 1) * (half + 1) + dy * dy <= r * r) half++;
-        Panel::fill_rect(cx - half, cy + dy, 2 * half + 1, 1, color);
+        while ((half + 1) * (half + 1) + row * row <= r * r) half++;
+        Panel::fill_rect(cx - half, cy + row, 2 * half + 1, 1, color);
     }
 }
 
@@ -205,7 +205,7 @@ static void _sync_header() {
     if (count != _hdr_count || disp != _hdr_disp) {
         _hdr_count = count;
         _hdr_disp = disp;
-        _dy = header_content_dy(count, HEADER_CONTENT_DY);
+        _content_dy = header_content_dy(count, HEADER_CONTENT_DY);
         DisplayEngine::mark_dirty(LAYER_BACKGROUND);
     }
 
@@ -250,7 +250,20 @@ static void _render_notification() {
     uint16_t clear_h = _focus_mode ? 20 : 30;
 
     const int16_t cx = _focus_mode ? FOCUS_TEXT_CENTER_X : TEXT_CENTER_X;
-    TextRenderer::clear_region(cx - 100, y_pos, 200, clear_h);
+    int16_t clear_x = cx - 100;
+    int16_t clear_w = 200;
+#if HAS_HEADER_STRIP
+    if (!_focus_mode && _content_dy != 0) {
+        // The shifted weekly arc ends reach about y 231, so the message line
+        // sits below them under a full-width divider. Clamp to the screen.
+        y_pos = HEADER_NOTIF_Y;
+        clear_h = SCREEN_HEIGHT - HEADER_NOTIF_Y;
+        Panel::fill_rect(0, HEADER_DIVIDER_Y, SCREEN_WIDTH, 1, COLOR_TEXT_DIM);
+    }
+    if (clear_x < 0) clear_x = 0;
+    if (clear_x + clear_w > SCREEN_WIDTH) clear_w = SCREEN_WIDTH - clear_x;
+#endif
+    TextRenderer::clear_region(clear_x, y_pos, clear_w, clear_h);
     const char* text = _focus_mode ? _focus_text : _notification_text;
     if (text[0] == '\0') return;
 
@@ -505,7 +518,11 @@ void DisplayEngine::set_focus_mode(bool enable, const char* status_text) {
         redraw_all();
         // The mascot moves horizontally (and the strip appears/disappears) on
         // boards whose focus layout differs: clear so nothing is left behind.
-        if (FOCUS_SPRITE_X != SPRITE_X || HAS_HEADER_STRIP) mark_dirty(LAYER_BACKGROUND);
+#if HAS_HEADER_STRIP
+        mark_dirty(LAYER_BACKGROUND);
+#else
+        if (FOCUS_SPRITE_X != SPRITE_X) mark_dirty(LAYER_BACKGROUND);
+#endif
     }
     
     if (enable && status_text != nullptr) {

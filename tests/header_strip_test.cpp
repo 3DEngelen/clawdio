@@ -17,7 +17,7 @@ int main() {
     CHECK(header_content_dy(1, 20) == 0);
     CHECK(header_content_dy(2, 20) == 20);
 
-    // Label: at most 8 characters, never overruns the buffer, fallback when empty.
+    // Label: at most ACCOUNT_LABEL_LEN (8) characters, never overruns the buffer, fallback when empty.
     char buf[16];
     header_label(buf, sizeof(buf), "work", 1);        CHECK(strcmp(buf, "work") == 0);
     header_label(buf, sizeof(buf), "personal", 0);    CHECK(strcmp(buf, "personal") == 0);   // exactly 8
