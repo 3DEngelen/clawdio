@@ -43,7 +43,9 @@
 #define GAUGE_WEEKLY_SWEEP_DEG       270.0f
 
 // Focus mode (mascot centered, text larger)
+#define FOCUS_SPRITE_X       ((SCREEN_WIDTH - SPRITE_WIDTH) / 2)          // 72
 #define FOCUS_SPRITE_Y       ((SCREEN_HEIGHT - SPRITE_HEIGHT) / 2 - 8)   // 24
+#define FOCUS_TEXT_CENTER_X  (SCREEN_WIDTH / 2)                           // 160
 #define FOCUS_NOTIF_Y        208
 #define FOCUS_WIFI_X         160
 #define FOCUS_WIFI_Y         6
@@ -62,6 +64,26 @@
 #define HEADER_STRIP_H       40    // full-width tap target at the top of the screen
 #define TOUCH_SWIPE_MIN_PX   40    // horizontal travel that counts as a swipe
 #define TOUCH_TAP_MAX_PX     12    // finger drift a tap may have
+
+// Header strip, drawn only with 2+ accounts (see header_strip.h). With one
+// account there is no strip and nothing below moves. With the strip, the
+// mascot, gauges and right-column texts shift down by HEADER_CONTENT_DY so the
+// 176 px mascot (y 40..215) still fits above the message line (y 222).
+// TODO(device): confirm 176 px fits under the strip (else 160 px sprites),
+// and that the weekly arc (centre y 210, clipped at the screen edge) looks right.
+#define HAS_HEADER_STRIP     1
+#define HEADER_CONTENT_DY    20
+#define HEADER_CLEAR_X       24    // strip redraw leaves the WiFi icon (x 8..19) alone
+#define HEADER_LABEL_X       76    // centre of the account label
+#define HEADER_LABEL_Y       12
+#define HEADER_LABEL_SCALE   2
+#define HEADER_DOTS_X        200   // centre of the two page dots
+#define HEADER_DOTS_Y        20
+#define HEADER_DOT_GAP       22
+#define HEADER_DOT_R         6
+#define HEADER_ALERT_X       292   // other-account pulse dot
+#define HEADER_ALERT_Y       20
+#define HEADER_ALERT_R       4
 
 // WiFi icon (top-left corner is fully visible on a rectangular panel)
 #define WIFI_ICON_X          8

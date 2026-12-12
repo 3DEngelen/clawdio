@@ -51,8 +51,13 @@
 // defines GAUGE_WEEKLY_{CENTER_X,CENTER_Y,RADIUS_OUTER,RADIUS_INNER,START_DEG,SWEEP_DEG}.
 #define HAS_WEEKLY_ARC       0
 
+// No touch and no second account on the C3: no header strip.
+#define HAS_HEADER_STRIP     0
+
 // Focus mode (mascot centered, text larger)
-#define FOCUS_SPRITE_Y       56    // (SCREEN_HEIGHT - SPRITE_HEIGHT) / 2
+#define FOCUS_SPRITE_X       SPRITE_X         // already centred on the round panel
+#define FOCUS_TEXT_CENTER_X  TEXT_CENTER_X
+#define FOCUS_SPRITE_Y       56   // (SCREEN_HEIGHT - SPRITE_HEIGHT) / 2
 #define FOCUS_NOTIF_Y        188   // Below the focus-mode mascot (56 + 128 = 184)
 #define FOCUS_WIFI_X         114
 #define FOCUS_WIFI_Y         30

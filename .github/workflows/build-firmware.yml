@@ -59,3 +59,8 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -I src/input tests/touch_gesture_test.cpp -o touch_gesture_test
           ./touch_gesture_test
+
+      - name: Header strip logic
+        run: |
+          g++ -std=c++17 -Wall -I src/display tests/header_strip_test.cpp -o header_strip_test
+          ./header_strip_test

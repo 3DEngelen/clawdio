@@ -8,6 +8,10 @@
 #include "../utils/sprite_alloc.h"
 #include "../sprites/logo_anthrive.h"
 #include "../state/app_state.h"
+#if HAS_HEADER_STRIP
+#include "header_strip.h"
+#include "../state/accounts.h"
+#endif
 
 #include <string.h>
 #include <stdlib.h>
@@ -47,6 +51,18 @@ static char _focus_text[32] = {0};
 // Usage (percentage/"Used") block visibility — independent of focus mode.
 static bool _usage_visible = true;
 
+// Vertical shift of mascot/gauges/texts while the header strip shows. Stays 0
+// on boards without a strip, so the compiler drops it there.
+#if HAS_HEADER_STRIP
+static int16_t _dy = 0;
+static uint8_t     _hdr_count = 1;
+static uint8_t      _hdr_disp = 0;
+static char         _hdr_label[ACCOUNT_LABEL_LEN + 1] = "";
+static header_dot_t _hdr_dot = HDOT_OFF;
+#else
+static const int16_t _dy = 0;
+#endif
+
 // --- Private helpers ---
 
 static void _render_background() {
@@ -55,37 +71,39 @@ static void _render_background() {
     LOG_DISP("Background rendered");
 }
 
-static const GaugeRenderer::GaugeSpec SESSION_GAUGE_SPEC = {
-    GAUGE_SESSION_CENTER_X, GAUGE_SESSION_CENTER_Y,
-    GAUGE_SESSION_RADIUS_OUTER, GAUGE_SESSION_RADIUS_INNER,
-    GAUGE_SESSION_START_DEG, GAUGE_SESSION_SWEEP_DEG,
-    true
-};
+static GaugeRenderer::GaugeSpec _session_spec() {
+    return { GAUGE_SESSION_CENTER_X, (int16_t)(GAUGE_SESSION_CENTER_Y + _dy),
+             GAUGE_SESSION_RADIUS_OUTER, GAUGE_SESSION_RADIUS_INNER,
+             GAUGE_SESSION_START_DEG, GAUGE_SESSION_SWEEP_DEG,
+             true };
+}
 
 #if HAS_WEEKLY_ARC
-static const GaugeRenderer::GaugeSpec WEEKLY_GAUGE_SPEC = {
-    GAUGE_WEEKLY_CENTER_X, GAUGE_WEEKLY_CENTER_Y,
-    GAUGE_WEEKLY_RADIUS_OUTER, GAUGE_WEEKLY_RADIUS_INNER,
-    GAUGE_WEEKLY_START_DEG, GAUGE_WEEKLY_SWEEP_DEG,
-    false
-};
+static GaugeRenderer::GaugeSpec _weekly_spec() {
+    return { GAUGE_WEEKLY_CENTER_X, (int16_t)(GAUGE_WEEKLY_CENTER_Y + _dy),
+             GAUGE_WEEKLY_RADIUS_OUTER, GAUGE_WEEKLY_RADIUS_INNER,
+             GAUGE_WEEKLY_START_DEG, GAUGE_WEEKLY_SWEEP_DEG,
+             false };
+}
 #endif
 
 static void _render_gauge() {
     if (_focus_mode) return;
-    GaugeRenderer::render(SESSION_GAUGE_SPEC, _gauge_pct);
+    GaugeRenderer::render(_session_spec(), _gauge_pct);
 }
 
 static void _render_mascot() {
     if (!_sprite_ready || !_sprite_front) return;
-    
-    // Focus mode centers the mascot vertically (FOCUS_SPRITE_Y)
-    int16_t y_pos = _focus_mode ? FOCUS_SPRITE_Y : SPRITE_Y;
-    
+
+    // Focus mode centres the mascot (FOCUS_SPRITE_X/Y); otherwise it sits
+    // below the header strip when that shows.
+    int16_t x_pos = _focus_mode ? FOCUS_SPRITE_X : SPRITE_X;
+    int16_t y_pos = _focus_mode ? FOCUS_SPRITE_Y : SPRITE_Y + _dy;
+
     // Blit front buffer to display
     Panel::begin_write();
-    Panel::set_window(SPRITE_X, y_pos, 
-                       SPRITE_X + SPRITE_WIDTH - 1, 
+    Panel::set_window(x_pos, y_pos,
+                       x_pos + SPRITE_WIDTH - 1,
                        y_pos + SPRITE_HEIGHT - 1);
     Panel::push_pixels_dma(_sprite_front, SPRITE_WIDTH * SPRITE_HEIGHT);
     Panel::end_write();
@@ -96,10 +114,10 @@ static void _render_percentage() {
     // Clear previous text areas. Height (PCT_CLEAR_H) comes from the board layout so this never
     // paints over the mascot's top edge on frames where only this layer
     // (not the mascot) is dirty.
-    TextRenderer::clear_region(TEXT_CENTER_X - 60, USAGE_TEXT_Y, 120, PCT_CLEAR_H);
+    TextRenderer::clear_region(TEXT_CENTER_X - 60, USAGE_TEXT_Y + _dy, 120, PCT_CLEAR_H);
     if (!_usage_visible) return;
 
-    TextRenderer::draw_string(TEXT_CENTER_X, USAGE_TEXT_Y, "5H USAGE", COLOR_TEXT_DIM, true, 1);
+    TextRenderer::draw_string(TEXT_CENTER_X, USAGE_TEXT_Y + _dy, "5H USAGE", COLOR_TEXT_DIM, true, 1);
 
     // Choose color based on percentage string (very basic parsing)
     // Same thresholds as GaugeRenderer::get_color() and the SAD/LOW_TOKENS
@@ -110,26 +128,26 @@ static void _render_percentage() {
     else if (val >= g_app_data.tokens.warning_pct) color = COLOR_GAUGE_YELLOW;
     
     // Draw text
-    TextRenderer::draw_string(TEXT_CENTER_X, PCT_TEXT_Y, _pct_text, color, true, 4);
-    
+    TextRenderer::draw_string(TEXT_CENTER_X, PCT_TEXT_Y + _dy, _pct_text, color, true, 4);
+
     // Draw Used
-    TextRenderer::draw_string(TEXT_CENTER_X, USED_TEXT_Y, "Used", COLOR_TEXT_PRIMARY, true, 1);
+    TextRenderer::draw_string(TEXT_CENTER_X, USED_TEXT_Y + _dy, "Used", COLOR_TEXT_PRIMARY, true, 1);
 }
 
 static void _render_timer() {
     if (_focus_mode || _timer_text[0] == '\0') return;
     
-    TextRenderer::clear_region(TEXT_CENTER_X - TIMER_CLEAR_W / 2, TIMER_TEXT_Y, TIMER_CLEAR_W, 10);
-    
+    TextRenderer::clear_region(TEXT_CENTER_X - TIMER_CLEAR_W / 2, TIMER_TEXT_Y + _dy, TIMER_CLEAR_W, 10);
+
     char full_text[64];
     snprintf(full_text, sizeof(full_text), "Reset: %s", _timer_text);
-    TextRenderer::draw_string(TEXT_CENTER_X, TIMER_TEXT_Y, full_text, COLOR_TEXT_PRIMARY, true, 1);
+    TextRenderer::draw_string(TEXT_CENTER_X, TIMER_TEXT_Y + _dy, full_text, COLOR_TEXT_PRIMARY, true, 1);
 }
 
 static void _render_weekly_badge() {
     if (_focus_mode) return;
 #if HAS_WEEKLY_ARC
-    GaugeRenderer::render(WEEKLY_GAUGE_SPEC, _weekly_pct_cached / 100.0f);
+    GaugeRenderer::render(_weekly_spec(), _weekly_pct_cached / 100.0f);
     return;
 #endif
 
@@ -143,6 +161,68 @@ static void _render_weekly_badge() {
 
     TextRenderer::draw_string(WEEKLY_BADGE_X, WEEKLY_BADGE_Y, _weekly_badge_text, color, true, 1);
 }
+
+#if HAS_HEADER_STRIP
+static void _fill_dot(int16_t cx, int16_t cy, int16_t r, uint16_t color) {
+    for (int16_t dy = -r; dy <= r; dy++) {
+        int16_t half = 0;
+        while ((half + 1) * (half + 1) + dy * dy <= r * r) half++;
+        Panel::fill_rect(cx - half, cy + dy, 2 * half + 1, 1, color);
+    }
+}
+
+// Header strip: account label, two page dots (active filled), and a pulsing
+// dot while the other account is working or at a limit. Its own band only;
+// the WiFi icon at the left edge is a separate layer and is not cleared.
+static void _render_header() {
+    if (_focus_mode || !header_strip_active(_hdr_count)) return;
+
+    Panel::fill_rect(HEADER_CLEAR_X, 0, SCREEN_WIDTH - HEADER_CLEAR_X, HEADER_STRIP_H, COLOR_BLACK);
+    TextRenderer::draw_string(HEADER_LABEL_X, HEADER_LABEL_Y, _hdr_label, COLOR_WHITE, true, HEADER_LABEL_SCALE);
+
+    for (uint8_t i = 0; i < ACCOUNT_MAX; i++) {
+        int16_t cx = HEADER_DOTS_X + i * HEADER_DOT_GAP - HEADER_DOT_GAP / 2;
+        if (header_page_dot_filled(i, _hdr_disp)) {
+            _fill_dot(cx, HEADER_DOTS_Y, HEADER_DOT_R, COLOR_WHITE);
+        } else {
+            _fill_dot(cx, HEADER_DOTS_Y, HEADER_DOT_R, COLOR_TEXT_DIM);
+            _fill_dot(cx, HEADER_DOTS_Y, HEADER_DOT_R - 2, COLOR_BLACK);
+        }
+    }
+
+    if (_hdr_dot != HDOT_OFF) {
+        _fill_dot(HEADER_ALERT_X, HEADER_ALERT_Y, HEADER_ALERT_R,
+                  _hdr_dot == HDOT_BRIGHT ? COLOR_GAUGE_YELLOW : COLOR_TEXT_DIM);
+    }
+}
+
+// Follow the account model: a change in count or displayed account re-lays
+// out and clears the whole screen (no leftovers from the other account);
+// label and pulse changes only repaint the strip. Display task only.
+static void _sync_header() {
+    const uint8_t count = Accounts::count();
+    const uint8_t disp  = Accounts::displayed();
+    if (count != _hdr_count || disp != _hdr_disp) {
+        _hdr_count = count;
+        _hdr_disp = disp;
+        _dy = header_content_dy(count, HEADER_CONTENT_DY);
+        DisplayEngine::mark_dirty(LAYER_BACKGROUND);
+    }
+
+    char label[ACCOUNT_LABEL_LEN + 1];
+    header_label(label, sizeof(label), Accounts::slot(disp).label, disp);
+    if (strcmp(label, _hdr_label) != 0) {
+        memcpy(_hdr_label, label, sizeof(_hdr_label));
+        DisplayEngine::mark_dirty(LAYER_HEADER);
+    }
+
+    const header_dot_t dot = header_hidden_dot(Accounts::hidden_needs_attention(), millis());
+    if (dot != _hdr_dot) {
+        _hdr_dot = dot;
+        DisplayEngine::mark_dirty(LAYER_HEADER);
+    }
+}
+#endif
 
 static void _render_wifi_icon() {
     // Shown in focus mode too (e.g. WIFI_SETUP) so there's always a visual
@@ -169,11 +249,12 @@ static void _render_notification() {
     // y=188) never got cleared and stacked on top of each other.
     uint16_t clear_h = _focus_mode ? 20 : 30;
 
-    TextRenderer::clear_region(TEXT_CENTER_X - 100, y_pos, 200, clear_h);
+    const int16_t cx = _focus_mode ? FOCUS_TEXT_CENTER_X : TEXT_CENTER_X;
+    TextRenderer::clear_region(cx - 100, y_pos, 200, clear_h);
     const char* text = _focus_mode ? _focus_text : _notification_text;
     if (text[0] == '\0') return;
 
-    TextRenderer::draw_string(TEXT_CENTER_X, y_pos, text, _focus_mode ? COLOR_WHITE : COLOR_TEXT_PRIMARY, true, _focus_mode ? 2 : 1);
+    TextRenderer::draw_string(cx, y_pos, text, _focus_mode ? COLOR_WHITE : COLOR_TEXT_PRIMARY, true, _focus_mode ? 2 : 1);
 }
 
 // --- Public API ---
@@ -287,6 +368,13 @@ void DisplayEngine::render() {
         _dirty[LAYER_WEEKLY_BADGE] = false;
     }
 
+#if HAS_HEADER_STRIP
+    if (_dirty[LAYER_HEADER]) {
+        _render_header();
+        _dirty[LAYER_HEADER] = false;
+    }
+#endif
+
     if (_dirty[LAYER_WIFI_ICON]) {
         _render_wifi_icon();
         _dirty[LAYER_WIFI_ICON] = false;
@@ -305,6 +393,9 @@ void DisplayEngine::redraw_all() {
 }
 
 void DisplayEngine::update() {
+#if HAS_HEADER_STRIP
+    _sync_header();
+#endif
     if (GaugeRenderer::tick()) {
         mark_dirty(LAYER_GAUGE);
     }
@@ -412,6 +503,9 @@ void DisplayEngine::set_focus_mode(bool enable, const char* status_text) {
         _focus_mode = enable;
         // Force redraw of everything since layout changes
         redraw_all();
+        // The mascot moves horizontally (and the strip appears/disappears) on
+        // boards whose focus layout differs: clear so nothing is left behind.
+        if (FOCUS_SPRITE_X != SPRITE_X || HAS_HEADER_STRIP) mark_dirty(LAYER_BACKGROUND);
     }
     
     if (enable && status_text != nullptr) {
