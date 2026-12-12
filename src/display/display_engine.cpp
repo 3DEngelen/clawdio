@@ -436,3 +436,7 @@ void DisplayEngine::set_usage_visible(bool visible) {
 void DisplayEngine::set_brightness(uint8_t brightness) {
     _target_brightness = brightness;
 }
+
+bool DisplayEngine::is_focus_mode() {
+    return _focus_mode;
+}

@@ -57,6 +57,12 @@
 #define TIMER_TEXT_Y         146
 #define NOTIF_TEXT_Y         222
 
+// Touch (FT6336). Swipe or a tap on the header strip swaps the displayed account.
+#define HAS_TOUCH            1
+#define HEADER_STRIP_H       40    // full-width tap target at the top of the screen
+#define TOUCH_SWIPE_MIN_PX   40    // horizontal travel that counts as a swipe
+#define TOUCH_TAP_MAX_PX     12    // finger drift a tap may have
+
 // WiFi icon (top-left corner is fully visible on a rectangular panel)
 #define WIFI_ICON_X          8
 #define WIFI_ICON_Y          4

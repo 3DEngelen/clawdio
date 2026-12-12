@@ -3,9 +3,9 @@ name: Build firmware
 # Compile-only check of every firmware env. Add new boards to the matrix.
 on:
   push:
-    paths: ["src/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml"]
+    paths: ["src/**", "tests/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml"]
   pull_request:
-    paths: ["src/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml"]
+    paths: ["src/**", "tests/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml"]
   workflow_dispatch: {}
 
 jobs:
@@ -49,3 +49,13 @@ jobs:
             grep -E '^(RAM|Flash):' build.log
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Touch gesture recognizer
+        run: |
+          g++ -std=c++17 -Wall -I src/input tests/touch_gesture_test.cpp -o touch_gesture_test
+          ./touch_gesture_test

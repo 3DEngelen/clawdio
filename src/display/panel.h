@@ -46,4 +46,9 @@ namespace Panel {
     // Set backlight brightness (0-255, uses PWM)
     void set_backlight(uint8_t brightness);
 
+    // Touch controller (Core2 only; defined by the M5GFX backend, never
+    // called when HAS_TOUCH is unset). Returns true while a finger is down
+    // and sets its position in screen pixels. Display task only.
+    bool touch_read(int16_t &x, int16_t &y);
+
 } // namespace Panel

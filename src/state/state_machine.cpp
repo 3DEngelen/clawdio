@@ -19,6 +19,7 @@ static uint32_t    _state_enter_ms = 0;
 static uint32_t    _idle_counter_ms = 0;
 static bool        _escalation_fired = false;
 static bool        _debug_override = false;
+static volatile bool _wake_requested = false;  // set by the display task (touch), consumed by evaluate()
 static uint8_t     _consecutive_errors = 0;
 static bool        _woke_up_recently = false;
 
@@ -491,6 +492,16 @@ bool StateMachine::evaluate() {
             break;
     }
     
+    // A touch woke the device: back to idle (the idle timer restarts, so it
+    // sleeps again only after IDLE_TIMEOUT_MS). A pending WiFi failure wins.
+    if (_wake_requested) {
+        _wake_requested = false;
+        if ((_current_state == STATE_SLEEPING || _current_state == STATE_YAWNING) &&
+            (next == _current_state || next == STATE_YAWNING)) {
+            next = STATE_IDLE;
+        }
+    }
+
     // Reset idle counter when not idle
     if (_current_state != STATE_IDLE) {
         _idle_counter_ms = 0;
@@ -573,4 +584,8 @@ void StateMachine::exit_debug_override() {
 
 bool StateMachine::is_debug_override() {
     return _debug_override;
+}
+
+void StateMachine::request_wake() {
+    _wake_requested = true;
 }

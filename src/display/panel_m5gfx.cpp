@@ -158,6 +158,23 @@ void Panel::set_backlight(uint8_t brightness) {
     }
 }
 
+// FT6336 on the shared I2C bus (0x38). Read raw over Wire, on the same bus the
+// PMIC uses, instead of a second M5GFX I2C driver on the same pins.
+// Registers: 0x02 = touch count, 0x03..0x06 = first point (x/y high nibble, low byte).
+bool Panel::touch_read(int16_t &x, int16_t &y) {
+    constexpr uint8_t FT6336_ADDR = 0x38;
+    Wire.beginTransmission(FT6336_ADDR);
+    Wire.write((uint8_t)0x02);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom((int)FT6336_ADDR, 5) != 5) return false;
+    uint8_t n = Wire.read() & 0x0F;
+    uint8_t xh = Wire.read(), xl = Wire.read(), yh = Wire.read(), yl = Wire.read();
+    if (n == 0 || n > 2) return false;
+    x = (int16_t)(((xh & 0x0F) << 8) | xl);
+    y = (int16_t)(((yh & 0x0F) << 8) | yl);
+    return true;
+}
+
 #else  // M5GFX autodetect
 
 namespace {
@@ -182,6 +199,15 @@ void Panel::init() {
 
 // M5GFX maps 0..255 onto the PMIC backlight rail; 0 switches it off.
 void Panel::set_backlight(uint8_t brightness) { display.setBrightness(brightness); }
+
+// M5GFX autodetect configures the Core2's FT6336 together with the panel.
+bool Panel::touch_read(int16_t &x, int16_t &y) {
+    lgfx::touch_point_t tp;
+    if (display.getTouch(&tp) == 0) return false;
+    x = tp.x;
+    y = tp.y;
+    return true;
+}
 
 #endif  // CORE2_EXPLICIT_PANEL
 

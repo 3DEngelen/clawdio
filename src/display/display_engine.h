@@ -86,4 +86,8 @@ namespace DisplayEngine {
     // Set display brightness (for sleep/wake transitions)
     void set_brightness(uint8_t brightness);
 
+    // True while the centred-mascot focus layout is showing (boot, offline,
+    // errors, sleeping, activity states...). Touch swaps are ignored then.
+    bool is_focus_mode();
+
 } // namespace DisplayEngine

@@ -1,0 +1,77 @@
+#pragma once
+
+#include <stdint.h>
+
+// =============================================================
+// Touch gesture recognizer — pure logic, no hardware, no Arduino.
+//
+// Fed one sample per poll (~30 Hz) by TouchInput; turns raw finger-down/up
+// samples into one action per touch:
+//
+//   TOUCH_WAKE  The finger landed while the device was asleep. Fired on
+//               touch-down and the rest of that touch is consumed, so the
+//               waking touch can never also swap accounts.
+//   TOUCH_SWAP  Toggle the displayed account. Fired on release: a horizontal
+//               swipe of at least swipe_min_px anywhere, or a short tap on
+//               the header strip. A tap anywhere else does nothing.
+//
+// Swaps are ignored unless 2+ accounts are served and focus mode is off.
+// The decision uses the context at release, so a state change mid-touch
+// (e.g. the device falling asleep) cannot produce a stray swap.
+// =============================================================
+
+typedef enum : uint8_t {
+    TOUCH_NONE = 0,
+    TOUCH_WAKE,
+    TOUCH_SWAP,
+} touch_action_t;
+
+typedef struct {
+    bool    asleep;       // sleeping or yawning: any touch wakes
+    bool    focus_mode;   // focus states ignore swipes and header taps
+    uint8_t accounts;     // accounts the daemon is serving (1 or 2)
+} touch_context_t;
+
+typedef struct {
+    int16_t swipe_min_px;   // horizontal travel that counts as a swipe
+    int16_t tap_max_px;     // travel (either axis) a tap may drift
+    int16_t header_h;       // header strip height from the top of the screen
+} touch_config_t;
+
+class TouchGesture {
+public:
+    explicit TouchGesture(const touch_config_t &cfg) : _cfg(cfg) {}
+
+    touch_action_t update(bool down, int16_t x, int16_t y, const touch_context_t &ctx) {
+        if (down) {
+            if (!_active) {
+                _active = true;
+                _x0 = x; _y0 = y;
+                _consumed = ctx.asleep;
+                _x = x; _y = y;
+                return _consumed ? TOUCH_WAKE : TOUCH_NONE;
+            }
+            _x = x; _y = y;
+            return TOUCH_NONE;
+        }
+
+        if (!_active) return TOUCH_NONE;
+        _active = false;
+        if (_consumed) { _consumed = false; return TOUCH_NONE; }
+        if (ctx.asleep || ctx.accounts < 2 || ctx.focus_mode) return TOUCH_NONE;
+
+        // The last down sample is the release point.
+        const int16_t dx = _x - _x0, dy = _y - _y0;
+        const int16_t adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+
+        if (adx >= _cfg.swipe_min_px && adx > ady) return TOUCH_SWAP;
+        if (adx <= _cfg.tap_max_px && ady <= _cfg.tap_max_px && _y0 < _cfg.header_h) return TOUCH_SWAP;
+        return TOUCH_NONE;
+    }
+
+private:
+    touch_config_t _cfg;
+    bool    _active = false;
+    bool    _consumed = false;
+    int16_t _x0 = 0, _y0 = 0, _x = 0, _y = 0;
+};
