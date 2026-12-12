@@ -5,7 +5,7 @@ Thanks for considering a contribution! ClawdIO has two independent halves — pi
 ## Firmware (`src/`)
 
 * Toolchain: [PlatformIO](https://platformio.org/), Arduino core for ESP32.
-* Copy `src/config/secrets.example.h` to `src/config/secrets.h` and fill in your own WiFi/daemon settings before building — never commit `secrets.h`.
+* Copy `src/config/secrets.example.h` to `src/config/secrets.h` (PowerShell: `Copy-Item src/config/secrets.example.h src/config/secrets.h`; CI does this itself) and fill in your own WiFi/daemon settings before building — never commit `secrets.h`.
 * Build/flash: `pio run -t upload`. Logs: `pio device monitor`.
 * Keep the display engine's frame budget in mind (target 60+ FPS) — avoid blocking calls in the render/animation path.
 * New mascot states go through: `src/state/app_state.h` (enum) → `src/state/state_machine.cpp` (transition logic) → `src/animation/anim_registry.cpp` (animation mapping). Update the state table in [docs/architecture.md](docs/architecture.md) too.

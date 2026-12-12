@@ -1,0 +1,50 @@
+name: Build firmware
+
+# Compile-only check of every firmware env. Add new boards to the matrix.
+on:
+  push:
+    paths: ["src/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml"]
+  pull_request:
+    paths: ["src/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml"]
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [esp32-super-mini]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            .pio/libdeps
+          key: pio-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio-${{ matrix.env }}-
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Create secrets.h from the example
+        run: cp src/config/secrets.example.h src/config/secrets.h
+
+      - name: Build ${{ matrix.env }}
+        run: pio run -e ${{ matrix.env }} | tee build.log
+
+      - name: Size summary
+        if: success()
+        run: |
+          {
+            echo "### ${{ matrix.env }}"
+            echo '```'
+            grep -E '^(RAM|Flash):' build.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
