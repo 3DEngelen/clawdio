@@ -11,7 +11,7 @@
 
 Bring your desktop to life with **Clawdio**, an open-source animated companion that monitors your **Claude Code** usage in real time.
 
-Powered by an **ESP32 SuperMini C3** and a **GC9A01 round display**, Clawdio reacts to your coding activity with expressive pixel-art animations, making your token usage fun and easy to monitor at a glance.
+Powered by an **ESP32 SuperMini C3** with a **GC9A01 round display** (or an **M5Stack Core2**), Clawdio reacts to your coding activity with expressive pixel-art animations, making your token usage fun and easy to monitor at a glance.
 
 Whether you're coding for hours or waiting for your weekly reset, Clawdio always lets you know how your Claude session is doing.
 
@@ -28,11 +28,13 @@ No cloud account, no subscription, no app store. It's a local HTTP server talkin
 * **24 unique animated expressions** reacting to your Claude Code activity.
 * **Real-time usage monitoring**: A progress arc around the screen shows session (5h) and weekly (7d) quota usage.
 * **Automatic monitoring mode** and **Custom mode**.
-* **Windows desktop companion application** (Runs silently in the system tray).
+* **Windows desktop companion application** (Runs silently in the system tray; the tooltip shows whether a device is connected, the usage source health and each account's login state).
 * **Auto-start with Windows**.
 * **Multilingual out of the box**: English (default), Portuguese and Dutch, on the device and in the desktop app. The C3 build ships English and Portuguese only (flash); the Core2 build has all three. Adding a language is one file, see [CONTRIBUTING.md](CONTRIBUTING.md).
 * **USB-C powered** (ESP32 SuperMini C3, or M5Stack Core2).
 * **Two boards**: the original round-display ESP32-C3 build, and an M5Stack Core2 build on its 320x240 touch screen.
+* **Reliable usage numbers**: the daemon reads Claude's usage endpoint as its primary source and falls back to message headers if it fails. Source health (ok, degraded or down) shows in the app and is logged. Polling is window-safe: it never starts a 5h window just to read usage.
+* **CLI status line** showing the usage source and its health in the terminal.
 * **Optional second Claude account** (Core2): swap between two accounts by touch.
 * **Safe local communication** between the PC application and the ESP32 (No cloud needed).
 * **Beautiful pixel-art animations** running at 60+ FPS on a custom display engine.
@@ -75,7 +77,7 @@ No external servers are required. No token usage data is uploaded anywhere.
 
 The firmware also builds for the M5Stack Core2 (`pio run -e m5stack-core2`). No wiring is needed: the screen, touch and power chip are on the board. It uses a 320x240 layout with the mascot on the left and the session (5h) arc and a weekly (7d) bar along the bottom, both showing what is left, plus a header strip when two accounts are configured (see below). Details and status: [docs/ports/core2.md](docs/ports/core2.md).
 
-Status: the Core2 build compiles in CI, and a boot log from a real unit is in [docs/ports/core2-boot.log](docs/ports/core2-boot.log). The on-device test checklist in the port plan has not been completed yet, so treat the Core2 port as work in progress.
+Status: the Core2 port is verified on a Core2 v1.3. The full on-device test checklist (boot and WiFi, daemon, visuals, behaviour, power, accounts, touch) is done, see [docs/ports/core2.md](docs/ports/core2.md), and a boot log from the unit is in [docs/ports/core2-boot.log](docs/ports/core2-boot.log). Not tested: the AXP192 board variant (the test unit has an AXP2101 power chip). The C3 build is compile-only for the changes made for the Core2: it builds in CI but has not been re-run on C3 hardware.
 
 **Windows USB driver.** The Core2 uses a WCH CH9102 USB-serial chip. If Windows does not show a COM port when you plug it in, install the WCH CH9102 driver before flashing.
 
@@ -113,10 +115,12 @@ Clawdio includes an easy-to-install Windows companion application.
 3. It starts automatically with Windows and sits in the system tray.
 
 ### 3. The WiFi Setup Portal
-Clawdio has a self-hosted WiFi setup portal.
-1. If it has no WiFi credentials, it broadcasts a network named **`ClawdIO-Setup`**.
-2. Connect to it via phone or PC.
+Clawdio has a self-hosted WiFi setup portal (the page shows the Clawdio logo). When the device has no WiFi credentials, its screen shows numbered steps:
+1. **Join WiFi:** `ClawdIO-Setup`. Connect to that network from your phone or PC.
+2. **Open browser:** `192.168.4.1`.
 3. Pick your home network, enter the password, and you are good to go!
+
+If the device cannot connect with its saved credentials (for example the password changed), it clears them after **3 failed connection attempts** and reopens the portal, so you are never stuck.
 
 ---
 
@@ -137,7 +141,7 @@ pio run -e m5stack-core2 -t upload
 pio device monitor
 ```
 
-Copy `src/config/secrets.example.h` to `src/config/secrets.h` first. Both boards are compile-checked in CI (the job summary shows flash and RAM). See [CONTRIBUTING.md](CONTRIBUTING.md).
+Copy `src/config/secrets.example.h` to `src/config/secrets.h` first. Both boards are compile-checked in CI (the job summary shows flash and RAM). The Core2 env compiles in English, Portuguese and Dutch; the C3 env English and Portuguese only (see `build_flags` in `platformio.ini`). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Building the Windows Installer
 If you want to build the `.exe` yourself instead of downloading from Releases:
