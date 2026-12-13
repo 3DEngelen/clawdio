@@ -10,12 +10,12 @@ before this module is imported.
 Mirrors daemon/cli.py's behavior 1:1:
   - Automatic mode      -> daemon_core.run_automatic() in a background
                             thread (mirrors cli.run_automatic_mode).
-  - Gallery / "fixar"    -> server.update_state(expr["payload"]) once
+  - Gallery / "fixar"    -> status_payload.default.set_mode_override(expr["state"]) once
                             (mirrors cli._send_expression / fix_single_expression).
   - Custom loop          -> a QTimer cycling through a picked sequence
                             (mirrors cli.configurable_loop, but event-loop
                             driven instead of a sleeping thread).
-  - Unlock ("Destravar") -> server.update_state({"dbg_state": "auto"}) only.
+  - Unlock ("Destravar") -> status_payload.default.clear_mode_override() only.
                             It does NOT touch the automatic-loop thread,
                             exactly like cli._unlock().
 
@@ -33,6 +33,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from gui import i18n
 
 import server
+import status_payload
 import daemon as daemon_core
 from jsonl_watcher import JsonlWatcher
 from accounts import load_accounts, parse_accounts
@@ -62,7 +63,7 @@ class DaemonController(QObject):
     MODE_GALLERY = "gallery"
     MODE_CUSTOM = "custom"
 
-    # Emitted on every ~1s poll of server.get_state().
+    # Emitted on every ~1s poll of the payload snapshot.
     stateChanged = pyqtSignal(dict)
     # Emitted whenever the active mode changes (one of MODE_*).
     modeChanged = pyqtSignal(str)
@@ -118,7 +119,7 @@ class DaemonController(QObject):
     # ------------------------------------------------------------------
     def _poll_state(self):
         try:
-            state = server.get_state()
+            state = status_payload.default.snapshot()
             state["device_connected"] = server.device_connected()
         except Exception:
             return
@@ -126,7 +127,7 @@ class DaemonController(QObject):
 
     def get_state(self):
         """One-off synchronous read, e.g. for populating a page on tab-enter."""
-        return server.get_state()
+        return status_payload.default.snapshot()
 
     # ------------------------------------------------------------------
     # Expression list (for the gallery / custom pages)
@@ -142,33 +143,29 @@ class DaemonController(QObject):
         expr = get_expression(key)
         if not expr:
             return
-        server.update_state(expr["payload"])
+        status_payload.default.set_mode_override(expr["state"])
         self.expressionSent.emit(expr["key"], expr["label"])
 
     def unlock(self):
         """Hands control back to the firmware's own state machine (cli.py's _unlock)."""
-        server.update_state({"dbg_state": "auto"})
+        status_payload.default.clear_mode_override()
 
     def set_language(self, code):
-        """Pushes the GUI's language choice into the shared state so it rides
-        along on the next /api/status response the ESP32 polls - the firmware
-        reads this "lang" field to pick which of its own PT/EN string pairs to
-        show on the physical display. Purely a relay: the GUI's own on-screen
-        text is already handled by gui.i18n independently of this call."""
+        """Sets the Device language in the Status payload (None = "use the Device's
+        own setting": left out, so the Setup portal's choice survives). This is
+        the Device language only; the GUI's own on-screen language is handled by
+        gui.i18n and must never be passed here. The firmware applies `lang` only
+        when present, so un-setting it takes effect after the Device restarts."""
         if code not in i18n.SUPPORTED_LANGUAGES:
-            return
-        server.update_state({"lang": code})
+            code = None  # "use the Device's own setting": left out of the payload
+        status_payload.default.set_language(code)
 
     def set_token_thresholds(self, warning_pct, low_pct, critical_pct):
         """Pushes the GUI's usage-% thresholds into the shared state, same
         relay pattern as set_language() - the firmware reads 'twp'/'tlp'/'tcp'
         to decide when to switch to LOW_TOKENS/SAD/ENDING and to color the
         gauge, instead of relying purely on its own config.h defaults."""
-        server.update_state({
-            "twp": int(warning_pct),
-            "tlp": int(low_pct),
-            "tcp": int(critical_pct),
-        })
+        status_payload.default.set_thresholds(warning_pct, low_pct, critical_pct)
 
     # ------------------------------------------------------------------
     # Automatic mode

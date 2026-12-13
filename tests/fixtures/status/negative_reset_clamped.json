@@ -2,16 +2,12 @@
   "act": "idle",
   "det": "",
   "hs": "ok",
-  "lang": "en",
   "ok": true,
   "pi": 780,
   "s": 42,
   "sr": 0,
   "src": "oauth",
   "st": false,
-  "tcp": 95,
-  "tlp": 80,
-  "twp": 50,
   "w": 7,
   "wr": 0
 }

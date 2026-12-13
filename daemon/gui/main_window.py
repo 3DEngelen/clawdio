@@ -785,6 +785,20 @@ class SettingsPage(QWidget):
         self.language_combo.blockSignals(False)
         self.language_combo.currentIndexChanged.connect(self._on_language_changed)
         lang_layout.addWidget(self.language_combo)
+        # The Device's own language: unset ("use the Device's own setting")
+        # unless chosen here, so the Setup portal's choice survives.
+        self.device_language_label = QLabel()
+        lang_layout.addWidget(self.device_language_label)
+        self.device_language_combo = QComboBox()
+        self.device_language_combo.addItem("", None)  # the Device's own setting
+        for code, _i18n_key in self._LANGUAGE_OPTIONS:
+            self.device_language_combo.addItem("", code)
+        self.device_language_combo.blockSignals(True)
+        self.device_language_combo.setCurrentIndex(
+            max(0, self.device_language_combo.findData(gui_settings.get_device_language())))
+        self.device_language_combo.blockSignals(False)
+        self.device_language_combo.currentIndexChanged.connect(self._on_device_language_changed)
+        lang_layout.addWidget(self.device_language_combo)
         lang_layout.addStretch(1)
         root.addWidget(lang_card)
 
@@ -940,6 +954,12 @@ class SettingsPage(QWidget):
         for i, (_code, i18n_key) in enumerate(self._LANGUAGE_OPTIONS):
             self.language_combo.setItemText(i, i18n.tr(i18n_key))
         self.language_combo.blockSignals(False)
+        self.device_language_label.setText(i18n.tr("settings.device_language_label"))
+        self.device_language_combo.blockSignals(True)
+        self.device_language_combo.setItemText(0, i18n.tr("settings.device_language.own"))
+        for i, (_code, i18n_key) in enumerate(self._LANGUAGE_OPTIONS, start=1):
+            self.device_language_combo.setItemText(i, i18n.tr(i18n_key))
+        self.device_language_combo.blockSignals(False)
         self.port_label.setText(i18n.tr("settings.port_label"))
         self.port_notice.setText(i18n.tr("settings.port_notice"))
         self.poll_label.setText(i18n.tr("settings.poll_interval_label"))
@@ -984,6 +1004,10 @@ class SettingsPage(QWidget):
         code, _i18n_key = self._LANGUAGE_OPTIONS[index]
         gui_settings.set_language(code)
         i18n.set_language(code)
+
+    def _on_device_language_changed(self, index):
+        code = self.device_language_combo.itemData(index)
+        gui_settings.set_device_language(code)
         self.controller.set_language(code)
 
     def _on_port_changed(self, value):

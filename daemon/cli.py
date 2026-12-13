@@ -40,6 +40,7 @@ except ImportError:
 from dotenv import load_dotenv
 
 import server
+import status_payload
 import daemon as daemon_core
 from jsonl_watcher import JsonlWatcher
 from accounts import load_accounts
@@ -74,11 +75,11 @@ def _send_expression(expr):
     # The firmware's debug-override hook (StateMachine::enter_debug_state)
     # forces the exact state and hides gauge/%/timer on its own — nothing
     # else to merge in here.
-    server.update_state(expr["payload"])
+    status_payload.default.set_mode_override(expr["state"])
 
 def _unlock():
     """Hands control back to the firmware's own state machine."""
-    server.update_state({"dbg_state": "auto"})
+    status_payload.default.clear_mode_override()
 
 def _art_panel(expr, index=None, total=None):
     title = expr["label"]
@@ -129,7 +130,7 @@ def run_automatic_mode(port):
     last = None
     try:
         while worker.is_alive():
-            lines = source_status_lines(server.get_state())
+            lines = source_status_lines(status_payload.default.snapshot())
             if lines != last:
                 last = lines
                 for line in lines:

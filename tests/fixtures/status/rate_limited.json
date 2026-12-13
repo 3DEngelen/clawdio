@@ -3,16 +3,12 @@
   "det": "Reading main.py",
   "err": "rate_limit",
   "hs": "ok",
-  "lang": "en",
   "ok": true,
   "pi": 600,
   "s": 42,
   "sr": 100,
   "src": "oauth",
   "st": false,
-  "tcp": 95,
-  "tlp": 80,
-  "twp": 50,
   "w": 7,
   "wr": 5000
 }

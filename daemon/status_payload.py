@@ -24,10 +24,9 @@ MAX_ACCOUNTS = 2
 # account 2 (det, src...) stays daemon-side.
 _A2_FIELDS = ("lbl", "s", "sr", "w", "wr", "act", "ok", "st", "hs", "err", "pi")
 
-# Device settings defaults. Still sent today (the old server did too); the
-# language and Thresholds become "unset unless chosen" in a later ticket.
-_DEFAULT_LANGUAGE = "en"
-_DEFAULT_THRESHOLDS = (50, 80, 95)
+# Device settings (language, Thresholds) are unset until a caller sets them, and
+# an unset one is left out of the payload so the Device keeps its own choice
+# (the Setup portal language, the firmware's Threshold defaults).
 _THRESHOLD_KEYS = ("twp", "tlp", "tcp")
 
 # Failure kinds record_failure() accepts.
@@ -60,10 +59,8 @@ class StatusPayload:
         """Back to a fresh Daemon: no reading, one Account, default settings."""
         with self._lock:
             # Account 1's flat fields, which also carry the Device-wide ones
-            # (lang, Thresholds, dbg_state) as the wire has always done.
-            self._a1 = {**_fresh_account(), "pi": 60, "det": "", "src": "jsonl",
-                        "lang": _DEFAULT_LANGUAGE,
-                        **dict(zip(_THRESHOLD_KEYS, _DEFAULT_THRESHOLDS))}
+            # (lang, Thresholds, dbg_state), when set as the wire has always done.
+            self._a1 = {**_fresh_account(), "pi": 60, "det": "", "src": "jsonl"}
             self._a2 = None
 
     # --- accounts -----------------------------------------------------------

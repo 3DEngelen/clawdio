@@ -177,6 +177,12 @@ STRINGS = {
     # ---- Settings page ---------------------------------------------------
     "settings.title": {"pt": "Configurações", "en": "Settings", "nl": "Instellingen"},
     "settings.language_label": {"pt": "Idioma:", "en": "Language:", "nl": "Taal:"},
+    "settings.device_language_label": {"pt": "Idioma do dispositivo:", "en": "Device language:", "nl": "Taal van het apparaat:"},
+    "settings.device_language.own": {
+        "pt": "Usar a configuração do dispositivo",
+        "en": "Use the Device's own setting",
+        "nl": "Instelling van het apparaat gebruiken",
+    },
     "settings.language.pt": {"pt": "Português", "en": "Português", "nl": "Português"},
     "settings.language.en": {"pt": "English", "en": "English", "nl": "English"},
     "settings.language.nl": {"pt": "Nederlands", "en": "Nederlands", "nl": "Nederlands"},

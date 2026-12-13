@@ -101,6 +101,34 @@ def set_language(code):
     _settings().setValue("language", code if code in SUPPORTED_LANGUAGES else DEFAULT_LANGUAGE)
 
 
+# "language" is the GUI's own language. The Device language is separate and
+# unset by default ("use the Device's own setting": the Setup portal's choice
+# survives). An install that stored a "language" before this setting existed
+# keeps sending it, until the user picks something else.
+_DEVICE_LANGUAGE_KEY = "device_language"
+DEVICE_OWN_LANGUAGE = "device"  # stored value for "use the Device's own setting"
+
+
+def get_device_language():
+    """The Device language to send, or None to leave it to the Device."""
+    store = _settings()
+    stored = store.value(_DEVICE_LANGUAGE_KEY, None)
+    if stored is None:
+        # First read since this setting exists: an install that stored a
+        # "language" keeps sending it, any other starts on the Device's own.
+        # Frozen now so a later GUI language change can't leak into it.
+        stored = store.value("language", None)
+        store.setValue(_DEVICE_LANGUAGE_KEY,
+                       stored if stored in SUPPORTED_LANGUAGES else DEVICE_OWN_LANGUAGE)
+    return stored if stored in SUPPORTED_LANGUAGES else None
+
+
+def set_device_language(code):
+    """Stores the Device language; None (or an unknown code) = the Device's own."""
+    _settings().setValue(_DEVICE_LANGUAGE_KEY,
+                         code if code in SUPPORTED_LANGUAGES else DEVICE_OWN_LANGUAGE)
+
+
 def get_token_warning_pct():
     return int(_settings().value("token_warning_pct", DEFAULT_TOKEN_WARNING_PCT))
 

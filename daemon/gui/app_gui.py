@@ -129,10 +129,9 @@ def main():
     if saved_accounts and not os.environ.get("CLAWDIO_ACCOUNTS"):
         controller.set_accounts(saved_accounts)
     controller.start()
-    # Relay the saved language preference to the daemon's shared state right
-    # away, so the firmware gets the right "lang" on its very first poll
-    # instead of only after the user next touches the Settings dropdown.
-    controller.set_language(gui_settings.get_language())
+    # Relay the saved Device language (None = the Device's own setting, left out
+    # of the payload) right away, so the firmware gets it on its very first poll.
+    controller.set_language(gui_settings.get_device_language())
     # Same idea, for the usage-% thresholds (Settings page): relay the saved
     # values right away instead of waiting for the user to touch the sliders.
     controller.set_token_thresholds(
