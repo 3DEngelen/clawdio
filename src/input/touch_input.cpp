@@ -20,6 +20,9 @@ void TouchInput::poll() {
         st == STATE_SLEEPING || st == STATE_YAWNING,
         DisplayEngine::is_focus_mode(),
         Accounts::count(),
+        // Login required belongs to the displayed account, so it must stay
+        // swappable or the device traps you on the broken account.
+        st == STATE_LOGIN_REQUIRED,
     };
 
     switch (_gesture.update(down, x, y, ctx)) {
@@ -29,7 +32,9 @@ void TouchInput::poll() {
             break;
         case TOUCH_SWAP:
             LOG_DISP("Touch: swap account");
-            Accounts::select(1 - Accounts::displayed());
+            if (Accounts::select(1 - Accounts::displayed())) {
+                StateMachine::on_account_swap();
+            }
             break;
         default:
             break;

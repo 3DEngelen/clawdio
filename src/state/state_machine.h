@@ -48,5 +48,8 @@ namespace StateMachine {
     // tick (back to IDLE, backlight full). Safe to call from another task; a
     // request made while awake is discarded.
     void request_wake();
+    // Call after the displayed account changed, so a per-account problem
+    // screen (login required etc.) is re-evaluated at once.
+    void on_account_swap();
 
 } // namespace StateMachine

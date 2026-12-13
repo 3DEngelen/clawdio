@@ -590,3 +590,12 @@ bool StateMachine::is_debug_override() {
 void StateMachine::request_wake() {
     _wake_requested = true;
 }
+
+void StateMachine::on_account_swap() {
+    // A per-account problem screen holds for 5 s before leaving. After a swap
+    // the problem belongs to the account that is no longer displayed, so let
+    // the next update re-evaluate straight away instead of looking stuck.
+    if (_current_state == STATE_LOGIN_REQUIRED || _current_state == STATE_RATE_LIMITED || _current_state == STATE_ERROR) {
+        _state_enter_ms = millis() - 5001;
+    }
+}

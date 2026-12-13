@@ -11,6 +11,7 @@ static const touch_context_t TWO   = { false, false, 2 };
 static const touch_context_t ONE   = { false, false, 1 };
 static const touch_context_t FOCUS = { false, true,  2 };
 static const touch_context_t ASLEEP = { true, false, 2 };
+static const touch_context_t FOCUS_ACCT = { false, true, 2, true };  // login-required screen: swipes only
 
 // One touch: down at (x0,y0), drag to (x1,y1), release. Returns the one
 // action produced (WAKE on down or SWAP on release); NONE if neither fired.
@@ -42,6 +43,17 @@ int main() {
     { TouchGesture g(CFG); CHECK(touch(g, 100, 20, 100, 20, ONE) == TOUCH_NONE); }
     { TouchGesture g(CFG); CHECK(touch(g, 250, 120, 190, 120, FOCUS) == TOUCH_NONE); }
     { TouchGesture g(CFG); CHECK(touch(g, 100, 20, 100, 20, FOCUS) == TOUCH_NONE); }
+
+    // A per-account problem screen (login required) is a focus screen too, but
+    // the displayed account is the broken one, so a swipe must still get out of
+    // it. The header strip is hidden there, so a header tap stays ignored.
+    { TouchGesture g(CFG); CHECK(touch(g, 250, 120, 190, 120, FOCUS_ACCT) == TOUCH_SWAP); }
+    { TouchGesture g(CFG); CHECK(touch(g, 60, 120, 120, 118, FOCUS_ACCT) == TOUCH_SWAP); }
+    { TouchGesture g(CFG); CHECK(touch(g, 100, 20, 100, 20, FOCUS_ACCT) == TOUCH_NONE); }
+    { TouchGesture g(CFG); CHECK(touch(g, 100, 120, 101, 121, FOCUS_ACCT) == TOUCH_NONE); }
+    // Still needs two accounts, and sleep still wins.
+    { touch_context_t c = { false, true, 1, true }; TouchGesture g(CFG); CHECK(touch(g, 250, 120, 190, 120, c) == TOUCH_NONE); }
+    { touch_context_t c = { true, true, 2, true };  TouchGesture g(CFG); CHECK(touch(g, 250, 120, 190, 120, c) == TOUCH_WAKE); }
 
     // Wake: fires on touch-down and the same touch never also swaps,
     // even a swipe or header tap that would otherwise qualify.

@@ -15,7 +15,8 @@
 //               swipe of at least swipe_min_px anywhere, or a short tap on
 //               the header strip. A tap anywhere else does nothing.
 //
-// Swaps are ignored unless 2+ accounts are served and focus mode is off.
+// Swaps are ignored unless 2+ accounts are served and focus mode is off,
+// except that swipes also work on a per-account problem screen (swap_in_focus).
 // The decision uses the context at release, so a state change mid-touch
 // (e.g. the device falling asleep) cannot produce a stray swap.
 // =============================================================
@@ -28,8 +29,11 @@ typedef enum : uint8_t {
 
 typedef struct {
     bool    asleep;       // sleeping or yawning: any touch wakes
-    bool    focus_mode;   // focus states ignore swipes and header taps
+    bool    focus_mode;   // focus states ignore swipes and header taps...
     uint8_t accounts;     // accounts the daemon is serving (1 or 2)
+    bool    swap_in_focus;// ...unless the focus screen is a per-account problem
+                          // (login required): swipes still swap, taps do not,
+                          // because the header strip is hidden on that screen
 } touch_context_t;
 
 typedef struct {
@@ -58,14 +62,15 @@ public:
         if (!_active) return TOUCH_NONE;
         _active = false;
         if (_consumed) { _consumed = false; return TOUCH_NONE; }
-        if (ctx.asleep || ctx.accounts < 2 || ctx.focus_mode) return TOUCH_NONE;
+        if (ctx.asleep || ctx.accounts < 2) return TOUCH_NONE;
+        if (ctx.focus_mode && !ctx.swap_in_focus) return TOUCH_NONE;
 
         // The last down sample is the release point.
         const int16_t dx = _x - _x0, dy = _y - _y0;
         const int16_t adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
 
         if (adx >= _cfg.swipe_min_px && adx > ady) return TOUCH_SWAP;
-        if (adx <= _cfg.tap_max_px && ady <= _cfg.tap_max_px && _y0 < _cfg.header_h) return TOUCH_SWAP;
+        if (!ctx.focus_mode && adx <= _cfg.tap_max_px && ady <= _cfg.tap_max_px && _y0 < _cfg.header_h) return TOUCH_SWAP;
         return TOUCH_NONE;
     }
 
