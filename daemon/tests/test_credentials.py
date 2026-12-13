@@ -35,3 +35,32 @@ def test_default_still_reads_home_claude(tmp_path, monkeypatch):
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
     monkeypatch.delenv("APPDATA", raising=False)
     assert credentials.get_claude_token() == "tok-personal"
+
+
+def test_only_claude_ai_oauth_block_is_used(tmp_path):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / ".credentials.json").write_text(json.dumps({
+        "accessToken": "tok-top-level",
+        "mcpOAuth": {"plugin": {"accessToken": "tok-mcp"}},
+        "other": {"accessToken": "tok-other"},
+        "claudeAiOauth": {"accessToken": "tok-claude", "expiresAt": 1},
+    }), encoding="utf-8")
+    assert credentials.get_claude_token(str(cfg)) == "tok-claude"
+
+
+def test_non_claude_blocks_alone_yield_no_token(tmp_path):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / ".credentials.json").write_text(
+        '{"mcpOAuth": {"accessToken": "tok-mcp"}, "accessToken": "tok-top"}', encoding="utf-8")
+    assert credentials.get_claude_token(str(cfg)) is None
+
+
+def test_unreadable_file_output_never_contains_token(tmp_path, capsys):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / ".credentials.json").write_text('{"claudeAiOauth": {"accessToken": "tok-secret"', encoding="utf-8")
+    assert credentials.get_claude_token(str(cfg)) is None
+    out = capsys.readouterr()
+    assert "tok-secret" not in out.out + out.err

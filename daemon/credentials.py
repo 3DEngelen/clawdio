@@ -1,6 +1,5 @@
 import os
 import json
-import re
 
 def get_claude_token(config_dir=None):
     """
@@ -33,23 +32,15 @@ def get_claude_token(config_dir=None):
             
         try:
             with open(path, "r", encoding="utf-8") as f:
-                content = f.read()
-                data = json.loads(content)
-                
-                # Check top level
-                if "accessToken" in data and data["accessToken"]:
-                    return data["accessToken"]
-                    
-                # Check nested values (sometimes structured by endpoint)
-                for key, value in data.items():
-                    if isinstance(value, dict) and "accessToken" in value and value["accessToken"]:
-                        return value["accessToken"]
-                        
-                # Regex fallback just in case
-                match = re.search(r'"accessToken"\s*:\s*"([^"]+)"', content)
-                if match:
-                    return match.group(1)
+                data = json.load(f)
+            # Only the claudeAiOauth block is ours. Other blocks (MCP plugins,
+            # other services) hold tokens that must never go to Anthropic.
+            block = data.get("claudeAiOauth") if isinstance(data, dict) else None
+            token = block.get("accessToken") if isinstance(block, dict) else None
+            if isinstance(token, str) and token:
+                return token
         except Exception as e:
-            print(f"Error reading {path}: {e}")
-            
+            # Never format the exception: parse errors can quote file content.
+            print(f"Error reading {path}: {type(e).__name__}")
+
     return None

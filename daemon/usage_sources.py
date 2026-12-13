@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 import requests
 
-from collector import ClaudeCollector, clamp
+from collector import USER_AGENT, ClaudeCollector, clamp
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 PRIMARY_RETRY_AFTER = 3600   # how long a broken primary is skipped
@@ -64,9 +64,12 @@ class OAuthUsageSource:
         self.headers = {
             "Authorization": f"Bearer {token}",
             "anthropic-beta": "oauth-2025-04-20",
-            "User-Agent": "clawdio-daemon",
+            "User-Agent": USER_AGENT,
         }
         self.last_failure = None  # "hard" (403/404/schema), "soft", or None
+
+    def __repr__(self):
+        return "OAuthUsageSource(token=<redacted>)"
 
     def fetch_usage(self):
         self.last_failure = None

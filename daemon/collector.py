@@ -3,6 +3,7 @@ import time
 import math
 import logging
 
+USER_AGENT = "clawdio-daemon/0.1"
 API_URL = "https://api.anthropic.com/v1/messages"
 PAYLOAD = {
     "model": "claude-haiku-4-5-20251001",
@@ -20,10 +21,13 @@ class ClaudeCollector:
             "anthropic-version": "2023-06-01",
             "anthropic-beta": "oauth-2025-04-20",
             "Content-Type": "application/json",
-            "User-Agent": "claude-code/2.1.5",
+            "User-Agent": USER_AGENT,
             "Authorization": f"Bearer {self.token}"
         }
-        
+
+    def __repr__(self):
+        return "ClaudeCollector(token=<redacted>)"
+
     def fetch_usage(self):
         """
         Calls Anthropic API and extracts rate limit headers.
