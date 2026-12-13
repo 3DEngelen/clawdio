@@ -93,6 +93,8 @@ struct hero_layout_t {
     int16_t bar_x, bar_y, bar_w, bar_h;
     int16_t week_clear_x, week_clear_y, week_clear_w, week_clear_h;
     int16_t msg_y, msg_clear_y, msg_clear_h, divider_y;
+    int16_t msg_x, msg_clear_x, msg_clear_w;
+    int16_t msg_wrap_w;   // 0 = one centred line, else word-wrap to this width
 };
 
 static const hero_layout_t HERO_ONE = {
@@ -102,6 +104,7 @@ static const hero_layout_t HERO_ONE = {
     HERO_BAR_X, HERO_BAR_Y, HERO_BAR_W, HERO_BAR_H,
     HERO_WEEK_CLEAR_X, HERO_WEEK_CLEAR_Y, HERO_WEEK_CLEAR_W, HERO_WEEK_CLEAR_H,
     HERO_MSG_Y, HERO_MSG_CLEAR_Y, HERO_MSG_CLEAR_H, HERO_DIVIDER_Y,
+    HERO_MSG_CENTER_X, 0, SCREEN_WIDTH, 0,
 };
 
 #if HAS_HEADER_STRIP
@@ -113,6 +116,7 @@ static const hero_layout_t HERO_STRIP = {
     HERO_STRIP_BAR_X, HERO_STRIP_BAR_Y, HERO_STRIP_BAR_W, HERO_STRIP_BAR_H,
     HERO_STRIP_WEEK_CLEAR_X, HERO_STRIP_WEEK_CLEAR_Y, HERO_STRIP_WEEK_CLEAR_W, HERO_STRIP_WEEK_CLEAR_H,
     HERO_STRIP_MSG_Y, HERO_STRIP_MSG_CLEAR_Y, HERO_STRIP_MSG_CLEAR_H, HERO_STRIP_DIVIDER_Y,
+    HERO_STRIP_MSG_X, HERO_STRIP_MSG_CLEAR_X, HERO_STRIP_MSG_CLEAR_W, HERO_STRIP_MSG_W,
 };
 static const hero_layout_t &_hero() { return _content_dy != 0 ? HERO_STRIP : HERO_ONE; }
 #else
@@ -355,6 +359,35 @@ static void _render_wifi_icon() {
 }
 
 #if HAS_HERO_LAYOUT
+// Word-wrap `text` at scale 1 into at most 3 centred lines of max_w px (the rest is cut).
+static void _draw_wrapped(int16_t cx, int16_t y, int16_t max_w, const char *text) {
+    char line[48];
+    size_t len = 0;
+    const char *p = text;
+    for (int row = 0; row < 3 && *p; row++) {
+        len = 0;
+        line[0] = '\0';
+        while (*p) {
+            const char *end = p;
+            while (*end && *end != ' ') end++;
+            size_t wlen = (size_t)(end - p);
+            if (len + (len ? 1 : 0) + wlen >= sizeof(line)) { if (len) break; wlen = sizeof(line) - 1; }
+            char cand[48];
+            memcpy(cand, line, len);
+            size_t n = len;
+            if (len) cand[n++] = ' ';
+            memcpy(cand + n, p, wlen);
+            cand[n + wlen] = '\0';
+            if (len && TextRenderer::string_width(cand, 1) > (uint16_t)max_w) break;
+            memcpy(line, cand, n + wlen + 1);
+            len = n + wlen;
+            p = end;
+            while (*p == ' ') p++;
+        }
+        TextRenderer::draw_string(cx, y + row * 10, line, COLOR_TEXT_PRIMARY, true, 1);
+    }
+}
+
 // Focus mode keeps the stock larger centred line; otherwise the message sits
 // under the weekly bar (or under the divider with the header strip), at scale 2
 // when it fits and scale 1 when not.
@@ -367,10 +400,11 @@ static void _render_notification() {
     }
     const hero_layout_t &h = _hero();
     if (h.divider_y != 0) Panel::fill_rect(0, h.divider_y, SCREEN_WIDTH, 1, COLOR_TEXT_DIM);
-    TextRenderer::clear_region(0, h.msg_clear_y, SCREEN_WIDTH, h.msg_clear_h);
+    TextRenderer::clear_region(h.msg_clear_x, h.msg_clear_y, h.msg_clear_w, h.msg_clear_h);
     if (_notification_text[0] == '\0') return;
+    if (h.msg_wrap_w > 0) { _draw_wrapped(h.msg_x, h.msg_y, h.msg_wrap_w, _notification_text); return; }
     const uint8_t scale = TextRenderer::string_width(_notification_text, 2) <= HERO_MSG_MAX_W ? 2 : 1;
-    TextRenderer::draw_string(HERO_MSG_CENTER_X, h.msg_y, _notification_text, COLOR_TEXT_PRIMARY, true, scale);
+    TextRenderer::draw_string(h.msg_x, h.msg_y, _notification_text, COLOR_TEXT_PRIMARY, true, scale);
 }
 #else
 static void _render_notification() {

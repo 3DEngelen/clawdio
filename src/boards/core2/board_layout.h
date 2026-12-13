@@ -115,24 +115,32 @@
 #define HERO_STRIP_RESET_Y         158
 #define HERO_STRIP_TIMER_CLEAR_Y   144
 #define HERO_STRIP_TIMER_CLEAR_H   32
-#define HERO_STRIP_WEEK_LABEL_X    192   // right column, scale 1: "WEEK NN% left"
-#define HERO_STRIP_WEEK_LABEL_Y    180
+// Weekly limit: full width along the bottom, in the 24 px under the mascot
+// (y 216..239): label row at scale 1, then the bar. No divider.
+#define HERO_STRIP_WEEK_LABEL_X    8
+#define HERO_STRIP_WEEK_LABEL_Y    217
 #define HERO_STRIP_WEEK_LABEL_SCALE 1
-#define HERO_STRIP_WEEK_RESET_X    192   // own row under the bar, left aligned
-#define HERO_STRIP_WEEK_RESET_Y    207
-#define HERO_STRIP_WEEK_RESET_RIGHT 0
-#define HERO_STRIP_BAR_X           190
-#define HERO_STRIP_BAR_Y           190
-#define HERO_STRIP_BAR_W           124
-#define HERO_STRIP_BAR_H           14
-#define HERO_STRIP_WEEK_CLEAR_X    188
-#define HERO_STRIP_WEEK_CLEAR_Y    178
-#define HERO_STRIP_WEEK_CLEAR_W    132
-#define HERO_STRIP_WEEK_CLEAR_H    36
-#define HERO_STRIP_MSG_Y           223
-#define HERO_STRIP_MSG_CLEAR_Y     220
-#define HERO_STRIP_MSG_CLEAR_H     20
-#define HERO_STRIP_DIVIDER_Y       219   // 1 px, between the mascot (ends y 215) and the message
+#define HERO_STRIP_WEEK_RESET_X    312   // same row, right aligned
+#define HERO_STRIP_WEEK_RESET_Y    217
+#define HERO_STRIP_WEEK_RESET_RIGHT 1
+#define HERO_STRIP_BAR_X           8
+#define HERO_STRIP_BAR_Y           227
+#define HERO_STRIP_BAR_W           304
+#define HERO_STRIP_BAR_H           11    // ends y 237
+#define HERO_STRIP_WEEK_CLEAR_X    0
+#define HERO_STRIP_WEEK_CLEAR_Y    216
+#define HERO_STRIP_WEEK_CLEAR_W    320
+#define HERO_STRIP_WEEK_CLEAR_H    24
+// Message line: wrapped (scale 1, up to 3 lines) in the right column under the
+// session arc, where the weekly block used to be.
+#define HERO_STRIP_MSG_X           252   // column centre
+#define HERO_STRIP_MSG_W           124   // wrap width
+#define HERO_STRIP_MSG_Y           180   // top of the first line
+#define HERO_STRIP_MSG_CLEAR_X     188
+#define HERO_STRIP_MSG_CLEAR_W     132
+#define HERO_STRIP_MSG_CLEAR_Y     178
+#define HERO_STRIP_MSG_CLEAR_H     36
+#define HERO_STRIP_DIVIDER_Y       0     // none
 
 #define HEADER_CLEAR_X       24    // strip redraw leaves the WiFi icon (x 8..19) alone
 #define HEADER_LABEL_X       76    // centre of the account label
