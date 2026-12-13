@@ -16,8 +16,8 @@ Thanks for considering a contribution! ClawdIO has two independent halves — pi
 
 ## Daemon / desktop app (`daemon/`)
 
-* Python 3.12+. `pip install -r daemon/requirements.txt`.
-* Run the CLI (`python cli.py`) or the GUI (`python gui/app_gui.py`) directly during development.
+* Python 3.12+ with [uv](https://docs.astral.sh/uv/); dependencies install on first `uv run` in `daemon/`.
+* Run the CLI (`uv run python cli.py`) or the GUI (`uv run python gui/app_gui.py`) directly during development.
 * The HTTP/UDP protocol (`server.py`, `discovery.py`) is consumed by the firmware — if you change the JSON payload shape or the discovery port, update the firmware side and [daemon/README.md](daemon/README.md) in the same PR.
 * Multi-account: up to two accounts via `CLAWDIO_ACCOUNTS="Label=dir;Label2=dir2"` or the GUI Settings page (`daemon/accounts.py`). The payload gains optional `lbl` and a nested `a2` only with two accounts; one account keeps the old payload. Keep it backward-compatible and update `src/api/api_client.cpp`, `daemon/README.md` and the architecture doc together. Daemon tests: `uv run pytest` from `daemon/` (`uv sync --python 3.12` first). GUI text lives in `gui/i18n.py` (en, pt, nl for every key; English is the default); the CLI is English only.
 * GUI changes: keep the three modes (Automatic, Gallery, Custom) behaving the same way in both the tray app and the CLI.
