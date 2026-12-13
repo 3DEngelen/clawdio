@@ -1,9 +1,12 @@
 """Account list for the daemon: up to two Claude accounts, each a short label
 plus a Claude config directory (CLAUDE_CONFIG_DIR style)."""
 
+import logging
 import os
 from dataclasses import dataclass
 from typing import Optional
+
+log = logging.getLogger(__name__)
 
 MAX_ACCOUNTS = 2
 DEFAULT_CONFIG_DIR = os.path.join("~", ".claude")
@@ -38,6 +41,13 @@ def make_account(label, config_dir):
     return Account(label=(label or "").strip(), config_dir=config_dir)
 
 
+def _same_dir(a, b):
+    def key(acc):
+        d = acc.config_dir or DEFAULT_CONFIG_DIR
+        return os.path.normcase(os.path.normpath(os.path.expanduser(d)))
+    return key(a) == key(b)
+
+
 def parse_accounts(spec):
     """Parses 'Label=dir;Label2=dir2' (CLAWDIO_ACCOUNTS). Empty spec = a single
     default account, i.e. exactly today's behaviour. Capped at MAX_ACCOUNTS."""
@@ -47,7 +57,12 @@ def parse_accounts(spec):
         if not entry:
             continue
         label, _, path = entry.partition("=")
-        accs.append(make_account(label, path))
+        acc = make_account(label, path)
+        if any(_same_dir(acc, other) for other in accs):
+            log.warning("Account %r resolves to the same config dir as an earlier "
+                        "account; ignoring it", acc.label or entry)
+            continue
+        accs.append(acc)
     if not accs:
         return [Account()]
     return accs[:MAX_ACCOUNTS]
