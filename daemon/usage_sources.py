@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 import requests
 
-from collector import USER_AGENT, ClaudeCollector, clamp
+from collector import CONNECTION_ERROR_WAIT, USER_AGENT, ClaudeCollector, clamp
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 SAMPLE_LIMIT = 300           # max chars of the structure sample logged on schema change
@@ -142,7 +142,7 @@ class OAuthUsageSource:
         except Exception as e:
             logging.error(f"Usage endpoint request failed: {type(e).__name__}")
             self._fail("soft", "network")
-            return None, 10
+            return None, CONNECTION_ERROR_WAIT
         if resp.status_code == 401:
             logging.error("Token expired (401). Please run 'claude login'.")
             return {"error": "token_expired"}, 60

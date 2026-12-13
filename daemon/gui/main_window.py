@@ -341,7 +341,11 @@ class DashboardPage(QWidget):
         conn_layout = QVBoxLayout(conn)
         self.conn_http_label = QLabel("")
         self.conn_udp_label = QLabel()
-        for lbl in (self.conn_http_label, self.conn_udp_label):
+        self.setup_title_label = QLabel()
+        self.setup_steps_label = QLabel()
+        self.setup_steps_label.setWordWrap(True)
+        for lbl in (self.conn_http_label, self.conn_udp_label,
+                    self.setup_title_label, self.setup_steps_label):
             lbl.setObjectName("connLine")
             conn_layout.addWidget(lbl)
         root.addWidget(conn)
@@ -402,12 +406,18 @@ class DashboardPage(QWidget):
 
     def _render_device(self):
         self.device_label.setText(gui_status.device_text(self._last_device_connected))
+        # Onboarding steps only matter until a device has connected.
+        for lbl in (self.setup_title_label, self.setup_steps_label):
+            lbl.setVisible(not self._last_device_connected)
 
     def _refresh_connection_info(self):
         self.conn_http_label.setText(
             i18n.tr("dashboard.conn.http", ip=self.controller.local_ip, port=self.controller.port)
         )
         self.conn_udp_label.setText(i18n.tr("dashboard.conn.udp", port=DISCOVERY_PORT))
+        self.setup_title_label.setText(i18n.tr("dashboard.setup.title"))
+        self.setup_steps_label.setText(i18n.tr(
+            "dashboard.setup.steps", ip=self.controller.local_ip, port=self.controller.port))
 
     def on_mode_changed(self, mode_key):
         i18n_key = self._MODE_I18N_KEYS.get(mode_key)
@@ -846,7 +856,7 @@ class SettingsPage(QWidget):
         # user click.
         self.autostart_check = QCheckBox()
         self.autostart_check.blockSignals(True)
-        self.autostart_check.setChecked(gui_settings.get_start_with_windows())
+        self.autostart_check.setChecked(gui_settings.effective_start_with_windows())
         self.autostart_check.blockSignals(False)
         self.autostart_check.toggled.connect(self._on_autostart_toggled)
         form_layout.addWidget(self.autostart_check)

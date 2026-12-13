@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 SINGLE_INSTANCE_KEY = "ClawdIOSingleInstanceGuard"
 
 
-def _enforce_single_instance():
+def _enforce_single_instance(silent=False):
     """Returns the QSharedMemory segment (keep a reference alive for the
     whole process!) if we're the first instance, or None + shows a message
     box and the caller should exit if another instance is already running."""
@@ -37,6 +37,8 @@ def _enforce_single_instance():
     shared_mem = QSharedMemory(SINGLE_INSTANCE_KEY)
     # attach() succeeding means a live instance already owns this segment.
     if shared_mem.attach():
+        if silent:
+            return None  # autostart while already running: nothing to tell the user
         QApplication.instance() or QApplication(sys.argv)
         QMessageBox.warning(
             None,
@@ -95,7 +97,7 @@ def main():
     # saved preference is honored from the very first message box.
     i18n.set_language(gui_settings.get_language())
 
-    shared_mem = _enforce_single_instance()
+    shared_mem = _enforce_single_instance(silent=minimized)
     if shared_mem is None:
         sys.exit(0)
 

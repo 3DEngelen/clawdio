@@ -68,6 +68,19 @@ def get_start_with_windows():
     return _to_bool(val)
 
 
+def effective_start_with_windows():
+    """What the Settings checkbox shows: the live Run value, so it stays true
+    when the installer task was unticked or the entry was removed elsewhere
+    (Task Manager, uninstall). Falls back to the stored preference where the
+    registry is unavailable."""
+    if autostart.winreg is None:
+        return get_start_with_windows()
+    live = autostart.is_enabled()
+    if live != get_start_with_windows():
+        _settings().setValue("start_with_windows", live)  # keep the preference in step
+    return live
+
+
 def set_start_with_windows(enabled):
     """Immediately enables/disables the Windows Run registry entry, and only
     persists the new preference if that registry operation actually succeeded.

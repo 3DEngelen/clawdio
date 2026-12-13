@@ -100,6 +100,25 @@ STRINGS = {
         "en": "UDP discovery: port {port}",
         "nl": "UDP-ontdekking: poort {port}",
     },
+    "dashboard.setup.title": {
+        "pt": "Configurar um dispositivo novo",
+        "en": "Set up a new device",
+        "nl": "Een nieuw apparaat instellen",
+    },
+    "dashboard.setup.steps": {
+        "pt": "1. Ligue o dispositivo: sem credenciais WiFi, ele cria a rede ClawdIO-Setup.\n"
+              "2. Conecte-se a ela pelo celular ou PC.\n"
+              "3. Escolha sua rede WiFi e digite a senha.\n"
+              "4. O dispositivo encontra este PC sozinho ({ip}:{port}).",
+        "en": "1. Power on the device: with no WiFi credentials it creates the ClawdIO-Setup network.\n"
+              "2. Connect to it with your phone or PC.\n"
+              "3. Pick your WiFi network and enter the password.\n"
+              "4. The device finds this PC by itself ({ip}:{port}).",
+        "nl": "1. Zet het apparaat aan: zonder WiFi-gegevens maakt het het netwerk ClawdIO-Setup aan.\n"
+              "2. Verbind ermee met je telefoon of pc.\n"
+              "3. Kies je WiFi-netwerk en voer het wachtwoord in.\n"
+              "4. Het apparaat vindt deze pc vanzelf ({ip}:{port}).",
+    },
     "dashboard.mascot.idle_label": {"pt": "Ocioso", "en": "Idle", "nl": "Inactief"},
 
     # ---- Gallery page ----------------------------------------------------
