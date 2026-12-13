@@ -3,6 +3,7 @@ import time
 import math
 import logging
 
+USER_AGENT = "clawdio-daemon/0.1"
 API_URL = "https://api.anthropic.com/v1/messages"
 PAYLOAD = {
     "model": "claude-haiku-4-5-20251001",
@@ -20,10 +21,13 @@ class ClaudeCollector:
             "anthropic-version": "2023-06-01",
             "anthropic-beta": "oauth-2025-04-20",
             "Content-Type": "application/json",
-            "User-Agent": "claude-code/2.1.5",
+            "User-Agent": USER_AGENT,
             "Authorization": f"Bearer {self.token}"
         }
-        
+
+    def __repr__(self):
+        return "ClaudeCollector(token=<redacted>)"
+
     def fetch_usage(self):
         """
         Calls Anthropic API and extracts rate limit headers.
@@ -82,7 +86,7 @@ class ClaudeCollector:
                     if wait_sec > 60:
                         payload["s"] = 100
                         payload["sr"] = int((wait_sec + 59) // 60)
-                    return payload, min(wait_sec, 300)
+                    return payload, wait_sec
                 return None, 60
                 
             data = {
@@ -98,7 +102,7 @@ class ClaudeCollector:
                     data["error"] = "rate_limit"
                 # Back off regardless of why we got 429
                 logging.info(f"DEBUG Returning 429 Data: {data}")
-                return data, min(wait_sec, 300)
+                return data, wait_sec
                 
             logging.info(f"DEBUG Returning 200 Data: {data}")
             return data, 0

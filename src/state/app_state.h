@@ -95,20 +95,12 @@ typedef struct {
     char          activity_detail[32]; // 'det': what Claude's actually doing
                                         // (e.g. "Lendo main.py"), shown instead
                                         // of canned messages when non-empty
-    char          lang[3];             // 'lang': UI language, "pt" or "en"
-                                        // (matches daemon GUI's codes exactly)
+    char          lang[3];             // 'lang': UI language, "en" default, "pt", "nl"...
+                                        // (text lookup lives in src/i18n; unknown -> English)
 } app_data_t;
 
 // --- Global shared data instance ---
 extern app_data_t g_app_data;
-
-// --- Bilingual string helper ---
-// Returns `en` if g_app_data.lang == "en", else `pt` (PT is the default/
-// fallback — matches this project's Portuguese-first default, and covers
-// payloads that omit "lang" entirely, e.g. from the CLI).
-inline const char* L(const char* pt, const char* en) {
-    return (strcmp(g_app_data.lang, "en") == 0) ? en : pt;
-}
 
 // --- State → Animation mapping ---
 typedef struct {

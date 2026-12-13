@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -35,6 +36,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from accounts import parse_accounts
 from gui import i18n
 from gui import settings as gui_settings
 from gui import paths as gui_paths
@@ -276,6 +278,8 @@ class DashboardPage(QWidget):
         self._last_session_reset = 0
         self._last_week_reset = 0
         self._last_src = None
+        self._last_hs = None
+        self._last_err = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 24, 24, 24)
@@ -312,8 +316,11 @@ class DashboardPage(QWidget):
         self.detail_label = QLabel("")
         self.detail_label.setObjectName("detailLabel")
         self.detail_label.setWordWrap(True)
+        self.source_label = QLabel("")
+        self.source_label.setObjectName("detailLabel")
         info_col.addWidget(self.activity_label)
         info_col.addWidget(self.detail_label)
+        info_col.addWidget(self.source_label)
         info_col.addSpacing(12)
 
         info_col.addWidget(self._gauge_block("dashboard.gauge.session", "session"))
@@ -379,8 +386,18 @@ class DashboardPage(QWidget):
         self.on_mode_changed(self.controller.current_mode)
         self._refresh_connection_info()
         self._render_activity()
+        self._render_source()
         self._render_mascot()
         self._render_gauges()
+
+    def _render_source(self):
+        src = i18n.tr(f"dashboard.source.{self._last_src}") if self._last_src in (
+            "oauth", "msg", "jsonl_estimate") else (self._last_src or "-")
+        hs = self._last_hs
+        health = i18n.tr(f"dashboard.health.{hs}") if hs in ("ok", "deg", "down") else i18n.tr("dashboard.source.unknown")
+        if hs in ("deg", "down") and self._last_err:
+            health += f" ({self._last_err})"
+        self.source_label.setText(i18n.tr("dashboard.source", src=src, health=health))
 
     def _refresh_connection_info(self):
         self.conn_http_label.setText(
@@ -452,6 +469,9 @@ class DashboardPage(QWidget):
         self._last_session_pct = int(raw_s) if raw_s is not None else None
         self._last_week_pct = int(raw_w) if raw_w is not None else None
         self._last_src = state.get("src")
+        self._last_hs = state.get("hs")
+        self._last_err = state.get("err")
+        self._render_source()
         self._last_session_reset = state.get("sr", 0)
         self._last_week_reset = state.get("wr", 0)
         self._render_gauges()
@@ -715,7 +735,7 @@ class CustomPage(QWidget):
 # ------------------------------------------------------------------
 class SettingsPage(QWidget):
     # (language code, i18n key for its own display name)
-    _LANGUAGE_OPTIONS = [("pt", "settings.language.pt"), ("en", "settings.language.en")]
+    _LANGUAGE_OPTIONS = [("en", "settings.language.en"), ("pt", "settings.language.pt"), ("nl", "settings.language.nl")]
 
     def __init__(self, controller: DaemonController, main_window, parent=None):
         super().__init__(parent)
@@ -782,6 +802,29 @@ class SettingsPage(QWidget):
         poll_row.addWidget(self.poll_spin)
         poll_row.addStretch(1)
         form_layout.addLayout(poll_row)
+
+        # Up to two Claude accounts: label (8 chars on the device) + config
+        # dir. The second row left empty = single account, as before.
+        self.accounts_help = QLabel()
+        self.accounts_help.setWordWrap(True)
+        form_layout.addWidget(self.accounts_help)
+        self._account_edits = []
+        existing = parse_accounts(gui_settings.get_accounts_spec())
+        for i in range(2):
+            row = QHBoxLayout()
+            label_edit = QLineEdit()
+            label_edit.setMaxLength(8)
+            label_edit.setFixedWidth(110)
+            dir_edit = QLineEdit()
+            if i < len(existing) and (existing[i].label or existing[i].config_dir):
+                label_edit.setText(existing[i].label)
+                dir_edit.setText(existing[i].config_dir or "")
+            label_edit.editingFinished.connect(self._on_accounts_changed)
+            dir_edit.editingFinished.connect(self._on_accounts_changed)
+            row.addWidget(label_edit)
+            row.addWidget(dir_edit, 1)
+            form_layout.addLayout(row)
+            self._account_edits.append((label_edit, dir_edit))
 
         # setChecked() below reflects the *stored preference* only - it must
         # NOT trigger a real registry write just from building this page, so
@@ -876,6 +919,12 @@ class SettingsPage(QWidget):
         self.port_label.setText(i18n.tr("settings.port_label"))
         self.port_notice.setText(i18n.tr("settings.port_notice"))
         self.poll_label.setText(i18n.tr("settings.poll_interval_label"))
+        self.accounts_help.setText(i18n.tr("settings.accounts_help"))
+        for i, (label_edit, dir_edit) in enumerate(self._account_edits):
+            label_edit.setPlaceholderText(i18n.tr("settings.account_label_ph"))
+            dir_edit.setPlaceholderText(
+                i18n.tr("settings.account_dir_ph_1") if i == 0 else i18n.tr("settings.account_dir_ph_2")
+            )
         self.token_thresholds_title.setText(i18n.tr("settings.token_thresholds_title"))
         self.token_thresholds_help.setText(i18n.tr("settings.token_thresholds_help"))
         self.token_warning_label.setText(i18n.tr("settings.token_warning_label"))
@@ -897,6 +946,23 @@ class SettingsPage(QWidget):
     def _on_port_changed(self, value):
         gui_settings.set_port(value)
         self.port_notice.setVisible(value != self.controller.port)
+
+    def _on_accounts_changed(self):
+        parts = []
+        for label_edit, dir_edit in self._account_edits:
+            # ";" and "=" are the spec's delimiters.
+            label = label_edit.text().replace(";", "").replace("=", "").strip()
+            path = dir_edit.text().replace(";", "").strip()
+            parts.append(f"{label}={path}")
+        # An empty second row means a single account; an empty first row with a
+        # filled second one stays the default account (blank entry, not dropped).
+        if not any(p != "=" for p in parts[1:]):
+            parts = parts[:1]
+        if parts == ["="]:
+            parts = []
+        spec = ";".join(parts)
+        gui_settings.set_accounts_spec(spec)
+        self.controller.set_accounts(spec)
 
     def _on_poll_changed(self, value):
         gui_settings.set_poll_interval(value)

@@ -14,6 +14,7 @@ with reality.
 from PyQt6.QtCore import QSettings
 
 from gui import autostart
+from gui.i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 
 ORG_NAME = "Anthrive"
 APP_NAME = "ClawdIO"
@@ -22,7 +23,7 @@ DEFAULT_PORT = 52943
 DEFAULT_POLL_INTERVAL = 300
 DEFAULT_MINIMIZE_TO_TRAY = True
 DEFAULT_START_WITH_WINDOWS = True
-DEFAULT_LANGUAGE = "pt"
+DEFAULT_ACCOUNTS_SPEC = ""  # empty = one account on ~/.claude, as before multi-account
 
 # Usage-% thresholds that drive LOW_TOKENS/SAD/ENDING on the device —
 # mirrors src/config/config.h's TOKEN_WARNING_PCT/TOKEN_LOW_PCT/TOKEN_CRITICAL_PCT.
@@ -80,11 +81,11 @@ def set_start_with_windows(enabled):
 
 def get_language():
     val = _settings().value("language", DEFAULT_LANGUAGE)
-    return val if val in ("pt", "en") else DEFAULT_LANGUAGE
+    return val if val in SUPPORTED_LANGUAGES else DEFAULT_LANGUAGE
 
 
 def set_language(code):
-    _settings().setValue("language", code if code in ("pt", "en") else DEFAULT_LANGUAGE)
+    _settings().setValue("language", code if code in SUPPORTED_LANGUAGES else DEFAULT_LANGUAGE)
 
 
 def get_token_warning_pct():
@@ -117,3 +118,13 @@ def _to_bool(val):
     if isinstance(val, str):
         return val.strip().lower() in ("1", "true", "yes", "on")
     return bool(val)
+
+
+# Up to two Claude accounts, stored in the same "Label=dir;Label2=dir2" form as
+# the CLAWDIO_ACCOUNTS env var (see accounts.py). Empty = single default account.
+def get_accounts_spec():
+    return str(_settings().value("accounts", DEFAULT_ACCOUNTS_SPEC))
+
+
+def set_accounts_spec(spec):
+    _settings().setValue("accounts", str(spec))

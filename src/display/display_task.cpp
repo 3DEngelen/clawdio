@@ -2,6 +2,7 @@
 #include "display_engine.h"
 #include "../config/config.h"
 #include "../utils/debug.h"
+#include "../input/touch_input.h"
 
 #include <Arduino.h>
 
@@ -15,6 +16,9 @@ static void _display_task_fn(void *param) {
     // Display engine init is done in main before tasks start
     
     while (true) {
+        // Touch (Core2 only; empty inline elsewhere): same task as the panel
+        TouchInput::poll();
+
         // Update dynamic animations (gauge modes)
         DisplayEngine::update();
 

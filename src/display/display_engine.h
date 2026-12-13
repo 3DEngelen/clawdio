@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include "../state/app_state.h"
+#include "../config/config.h"
 
 // =============================================================
 // Display Engine — Dirty-region compositor
@@ -17,6 +18,9 @@ typedef enum : uint8_t {
     LAYER_WIFI_ICON   = 5,    // WiFi status icon
     LAYER_NOTIFICATION = 6,   // Bottom notification text
     LAYER_WEEKLY_BADGE = 7,   // Secondary 7-day usage readout (always visible)
+#if HAS_HEADER_STRIP
+    LAYER_HEADER      = 8,    // Account strip (Core2 with 2+ accounts only)
+#endif
 
     LAYER_COUNT
 } display_layer_t;
@@ -85,5 +89,9 @@ namespace DisplayEngine {
 
     // Set display brightness (for sleep/wake transitions)
     void set_brightness(uint8_t brightness);
+
+    // True while the centred-mascot focus layout is showing (boot, offline,
+    // errors, sleeping, activity states...). Touch swaps are ignored then.
+    bool is_focus_mode();
 
 } // namespace DisplayEngine

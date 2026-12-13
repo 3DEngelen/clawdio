@@ -1,20 +1,31 @@
 name: Build firmware
 
-# Compile-only check of every firmware env. Add new boards to the matrix.
+# Compile-only check of every firmware env. The matrix is generated from platformio.ini
+# (.github/scripts/pio_envs.py), so adding a board needs no edit here.
 on:
   push:
-    paths: ["src/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml"]
+    paths: ["src/**", "tests/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml", ".github/scripts/**"]
   pull_request:
-    paths: ["src/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml"]
+    paths: ["src/**", "tests/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml", ".github/scripts/**"]
   workflow_dispatch: {}
 
 jobs:
+  envs:
+    runs-on: ubuntu-latest
+    outputs:
+      envs: ${{ steps.list.outputs.envs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: echo "envs=$(python3 .github/scripts/pio_envs.py)" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: envs
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        env: [esp32-super-mini]
+        env: ${{ fromJSON(needs.envs.outputs.envs) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,3 +60,47 @@ jobs:
             grep -E '^(RAM|Flash):' build.log
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: PlatformIO env lister (CI matrix)
+        run: python3 tests/pio_envs_test.py
+
+      - name: Touch gesture recognizer
+        run: |
+          g++ -std=c++17 -Wall -I src/input tests/touch_gesture_test.cpp -o touch_gesture_test
+          ./touch_gesture_test
+
+      - name: Header strip logic
+        run: |
+          g++ -std=c++17 -Wall -I src/display tests/header_strip_test.cpp -o header_strip_test
+          ./header_strip_test
+
+      - name: Remaining-usage view logic
+        run: |
+          g++ -std=c++17 -Wall -I src/display tests/usage_view_test.cpp -o usage_view_test
+          ./usage_view_test
+
+      - name: Usage-source health view logic
+        run: |
+          g++ -std=c++17 -Wall -I src/display tests/health_view_test.cpp -o health_view_test
+          ./health_view_test
+
+      - name: HTML escaping of user-supplied text
+        run: |
+          g++ -std=c++17 -Wall -I src/utils tests/html_escape_test.cpp -o html_escape_test
+          ./html_escape_test
+
+      - name: Language lookup, fallback and cycle logic
+        run: |
+          g++ -std=c++17 -Wall -I src/i18n tests/i18n_core_test.cpp -o i18n_core_test
+          ./i18n_core_test
+
+      - name: Language files are ASCII only
+        run: |
+          if LC_ALL=C grep -n $'[^\t -~]' src/i18n/*; then
+            echo "Non-ASCII text in src/i18n (the on-device font has no accents)"; exit 1
+          fi

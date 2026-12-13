@@ -30,8 +30,10 @@ No cloud account, no subscription, no app store. It's a local HTTP server talkin
 * **Automatic monitoring mode** and **Custom mode**.
 * **Windows desktop companion application** (Runs silently in the system tray).
 * **Auto-start with Windows**.
-* **Bilingual out of the box** (English and Portuguese support).
-* **USB-C powered** (ESP32 SuperMini C3).
+* **Multilingual out of the box**: English (default), Portuguese and Dutch, on the device and in the desktop app. The C3 build ships English and Portuguese only (flash); the Core2 build has all three. Adding a language is one file, see [CONTRIBUTING.md](CONTRIBUTING.md).
+* **USB-C powered** (ESP32 SuperMini C3, or M5Stack Core2).
+* **Two boards**: the original round-display ESP32-C3 build, and an M5Stack Core2 build on its 320x240 touch screen.
+* **Optional second Claude account** (Core2): swap between two accounts by touch.
 * **Safe local communication** between the PC application and the ESP32 (No cloud needed).
 * **Beautiful pixel-art animations** running at 60+ FPS on a custom display engine.
 * **Lightweight and easy to install**.
@@ -69,7 +71,17 @@ No external servers are required. No token usage data is uploaded anywhere.
 * **3D printed enclosure** (Download from [MakerWorld](https://makerworld.com/pt/models/3124939-clawdio-your-claude-code-companion#profileId-3525778))
 * A few short wires (No resistors or level shifters needed, runs straight off 3.3V)
 
-### Wiring Diagram
+### Alternative board: M5Stack Core2 (v1.3)
+
+The firmware also builds for the M5Stack Core2 (`pio run -e m5stack-core2`). No wiring is needed: the screen, touch and power chip are on the board. It uses a 320x240 layout with the mascot on the left and the session (5h) arc and a weekly (7d) bar along the bottom, both showing what is left, plus a header strip when two accounts are configured (see below). Details and status: [docs/ports/core2.md](docs/ports/core2.md).
+
+Status: the Core2 build compiles in CI, and a boot log from a real unit is in [docs/ports/core2-boot.log](docs/ports/core2-boot.log). The on-device test checklist in the port plan has not been completed yet, so treat the Core2 port as work in progress.
+
+**Windows USB driver.** The Core2 uses a WCH CH9102 USB-serial chip. If Windows does not show a COM port when you plug it in, install the WCH CH9102 driver before flashing.
+
+**Two accounts.** The Windows app can serve up to two Claude accounts (a label plus a Claude config folder each; Settings page, or `CLAWDIO_ACCOUNTS` for the CLI, see [daemon/README.md](daemon/README.md)). On the Core2 the screen shows one account at a time. With two accounts a header strip shows the label, page dots and a dot for the other account's activity; swipe horizontally or tap the header strip to swap accounts. With one account there is no strip and touch does not swap. The C3 build ignores the second account.
+
+### Wiring Diagram (ESP32-C3)
 
 | GC9A01 pin | ESP32-C3 pin | Type |
 |---|---|---|
@@ -117,11 +129,15 @@ Clawdio has a self-hosted WiFi setup portal.
 ### Building the Firmware
 The firmware is built with [PlatformIO](https://platformio.org/).
 ```bash
-# Build and flash
-pio run -t upload
+# Build and flash (ESP32-C3)
+pio run -e esp32-super-mini -t upload
+# Build and flash (M5Stack Core2)
+pio run -e m5stack-core2 -t upload
 # Watch logs
 pio device monitor
 ```
+
+Copy `src/config/secrets.example.h` to `src/config/secrets.h` first. Both boards are compile-checked in CI (the job summary shows flash and RAM). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Building the Windows Installer
 If you want to build the `.exe` yourself instead of downloading from Releases:

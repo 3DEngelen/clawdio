@@ -76,7 +76,8 @@ The daemon reads the following environment variables (can also use a `.env` file
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `CLAWDIO_PORT` | `52943` | Port for the local HTTP server (`/api/status`) that the ESP32 polls. |
-| `CLAWDIO_POLL_INTERVAL` | `300` (seconds) | Interval between Anthropic API queries to refresh real token usage. |
+| `CLAWDIO_POLL_INTERVAL` | `300` (seconds) | Poll interval while a 5h window is running. Idle accounts poll every ~13 min, a prompt speeds it up to 3 min, never within 2 min of the last poll. After a rate limit or failure the daemon waits 10, 20, then 30 min (honouring `retry-after`). The 1-token message probe only runs when it cannot start a 5h window; otherwise the data goes stale. Tunables: `daemon/polling.py`. |
+| `CLAWDIO_USAGE_SOURCE` | `auto` | `auto` reads the sessionless `/api/oauth/usage` endpoint and falls back to the 1-token message-header probe if it fails; `oauth` uses only the endpoint; `message` reproduces the old probe-only behaviour. The OAuth token is never refreshed. The GUI shows the active source and its health (`ok`, `degraded`, `down` with the cause); every health change is logged. |
 
 ---
 
@@ -90,6 +91,26 @@ The daemon reads the following environment variables (can also use a `.env` file
   * `%APPDATA%\Claude\.credentials.json` (Windows)
 
   If no token is found, run `claude login` to authenticate Claude Code normally — the daemon reuses that same session.
+
+---
+
+## Two accounts (optional)
+
+The daemon can serve up to two Claude accounts (for example personal and work) in the same payload. Each account is a short label plus a Claude config directory (`CLAUDE_CONFIG_DIR` style) and has its own token (`<dir>/.credentials.json`, with no fallback to other accounts' tokens), JSONL watcher (`<dir>/projects`), usage estimator and activity.
+
+* **GUI:** Settings page, two rows of label + config folder. Leave the second row empty for a single account.
+* **CLI / env:** `CLAWDIO_ACCOUNTS="Pessoal=~/.claude;Trabalho=~/.claude-work"` (separate accounts with `;`). Unset means one account on `~/.claude`, exactly as before.
+
+`/api/status` keeps the flat fields (`s, sr, w, wr, act, ok, st, ...`) for account 1 and adds `lbl` (labels are cut to 8 characters). Account 2 is a nested optional object:
+
+```json
+{ "s": 12, "sr": 140, "w": 30, "wr": 5000, "act": "idle", "ok": true, "st": false, "lbl": "Pessoal",
+  "a2": { "lbl": "Trabalho", "s": 55, "sr": 90, "w": 41, "wr": 3000, "act": "building", "ok": true, "st": false } }
+```
+
+With one account the JSON is the same as before (no `lbl`, no `a2`). A logged-out or failing second account shows `"ok": false` in `a2` only. Mock-daemon testing: serve the payload above from `/api/status` to exercise the `a2` case.
+
+Tests: `pip install pytest` then `python -m pytest tests` from this folder.
 
 ---
 

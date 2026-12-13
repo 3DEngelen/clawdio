@@ -11,6 +11,12 @@ ClawdIO is a physical desk companion (mascot) based on the ESP32-C3 Super Mini m
 * **Display:** GC9A01 TFT LCD, 1.28" (240×240 px, SPI interface).
 * **Connectivity:** built-in WiFi for communication with the local network.
 
+### Alternative board: M5Stack Core2 v1.3
+* ESP32 with PSRAM, 320x240 ILI9342C display driven through M5GFX (autodetect by default; an explicit panel config is the fallback behind `-DCORE2_EXPLICIT_PANEL=1`), FT6336 touch. PlatformIO env `m5stack-core2`; the C3 env is `esp32-super-mini`.
+* The display is a compile-time `Panel` seam with two backends (`display/panel_gc9a01.cpp`, `display/panel_m5gfx.cpp`) chosen per env, with per-board layout and pin headers in `src/boards/<board>/`. The Core2 uses 176 px sprites (`assets/generated/core2/`), the C3 128 px (`assets/generated/`); regenerate with `python assets/converter/build_sprites.py --board c3|core2`.
+* On Windows the Core2's USB-serial chip needs the WCH CH9102 driver.
+* Status: compiles in CI; a boot log from a real unit is in `docs/ports/core2-boot.log`. The on-device checklist in [ports/core2.md](ports/core2.md) is not yet complete.
+
 ### Firmware
 * **Framework:** PlatformIO + Arduino Core for ESP32.
 * **Display engine:** built from scratch with double-buffering and a dirty-region compositor to keep performance high (60+ FPS). Renders the gauge, RLE sprites, text, and status indicators.
@@ -65,6 +71,10 @@ The system has exactly **20 unique states**, each mapped to a specific animation
   * `s` and `w`: session and weekly usage (%)
   * `sr` and `wr`: session and weekly reset countdown (minutes)
   * `act`: current activity
+  * `lang`: 2-char UI language code, `en` (default), `pt` or `nl`. The device picks its on-screen text from it; a code the firmware was not built with falls back to English, and so does any string a language does not translate. The same code is stored in the device (NVS) when chosen in the WiFi setup page.
+  * `src` and `hs` (optional, ignored by old firmware): which usage source delivered the reading (`"oauth"` = the usage endpoint, `"msg"` = the 1-token message-header fallback; `"jsonl_estimate"` for a local estimate) and its health: `"ok"`, `"deg"` (primary endpoint failing, fallback working) or `"down"` (nothing working; the cause is the existing `err`: `token_expired`, `rate_limit`, `no_token`, `api_error`). The daemon retries the primary at every poll, so it returns to `"ok"` on its own. A response whose `five_hour`/`seven_day` fields are missing or retyped counts as a failure (`schema_changed`), never as 0 %. `a2` carries `hs` too.
+  * **Optional second account** (backward-compatible): with two accounts configured, the flat fields above are account 1 and gain an optional `lbl` (label, max 8 characters). Account 2 is a nested object `a2` with `lbl`, `s`, `sr`, `w`, `wr`, `act`, `ok`, `st`, `hs`. With one account the payload is unchanged (no `lbl`, no `a2`). A second account that is logged out or missing reports `ok:false` inside `a2` and never affects account 1. `a2` carries no error code, so the firmware reads `ok:false, st:false` as login required and `ok:false, st:true` as "no data yet" (the daemon's initial `a2`). The daemon always sends every configured account; which one is displayed is decided on the device. Firmware that ignores `a2` (the C3, old builds) keeps working.
+* **Accounts and touch (Core2).** The device shows one account at a time. With two accounts a header strip (label, page dots, a dot for the hidden account) appears; a horizontal swipe of at least 40 px (`TOUCH_SWIPE_MIN_PX`) or a tap on the header strip (`HEADER_STRIP_H`, 40 px) swaps the displayed account. Touch is ignored in focus mode and with one account; a touch while the device is yawning or sleeping wakes it. The C3 has no touch (`HAS_TOUCH` unset) and ignores `a2`. Daemon-side configuration: [daemon/README.md](../daemon/README.md).
 * The ESP32 deserializes the payload and feeds those events into the state machine to evaluate the next behavior.
 
 ---

@@ -3,7 +3,10 @@ import json
 import time
 import threading
 import logging
+
 from datetime import datetime
+
+import server
 
 # Map tool names to activity types
 TOOL_ACTIVITY_MAP = {
@@ -34,27 +37,36 @@ def _truncate(text, n=MAX_DETAIL_LEN):
     # would just get silently skipped instead of showing anything.
     return text[: n - 3].rstrip() + "..."
 
-def _tool_detail(name, inp):
+# Fixed phrases, per device language. ASCII only (the device font has no accents).
+# English is the default and the fallback for unknown language codes.
+_PHRASES = {
+    "en": {"file": "file", "Read": "Reading", "Edit": "Editing", "Write": "Creating",
+           "cmd": "Running command", "grep": "Searching", "Glob": "Finding files", "LS": "Listing folder"},
+    "pt": {"file": "arquivo", "Read": "Lendo", "Edit": "Editando", "Write": "Criando",
+           "cmd": "Rodando comando", "grep": "Buscando", "Glob": "Procurando arquivos", "LS": "Listando pasta"},
+    "nl": {"file": "bestand", "Read": "Leest", "Edit": "Bewerkt", "Write": "Maakt",
+           "cmd": "Voert opdracht uit", "grep": "Zoekt", "Glob": "Zoekt bestanden", "LS": "Bekijkt map"},
+}
+
+def _tool_detail(name, inp, lang="en"):
     """A short, human-readable line describing what a tool call is actually doing."""
     inp = inp or {}
+    p = _PHRASES.get(lang, _PHRASES["en"])
     if name in ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = inp.get("file_path") or inp.get("notebook_path") or ""
-        fname = os.path.basename(path) if path else "arquivo"
-        verb = {
-            "Read": "Lendo", "Edit": "Editando", "Write": "Criando",
-            "MultiEdit": "Editando", "NotebookEdit": "Editando",
-        }[name]
+        fname = os.path.basename(path) if path else p["file"]
+        verb = p["Read"] if name == "Read" else p["Write"] if name == "Write" else p["Edit"]
         return _truncate(f"{verb} {fname}")
     if name in ("Bash", "Terminal"):
         cmd = (inp.get("command") or "").strip().replace("\n", " ")
-        return _truncate(f"$ {cmd}") if cmd else "Rodando comando"
+        return _truncate(f"$ {cmd}") if cmd else p["cmd"]
     if name == "Grep":
         pattern = inp.get("pattern") or ""
-        return _truncate(f'Buscando "{pattern}"')
+        return _truncate(f'{p["grep"]} "{pattern}"')
     if name == "Glob":
-        return "Procurando arquivos"
+        return p["Glob"]
     if name == "LS":
-        return "Listando pasta"
+        return p["LS"]
     return _truncate(name)
 
 class JsonlWatcher:
@@ -69,6 +81,9 @@ class JsonlWatcher:
         self.current_activity = "idle"
         self.current_detail = ""
         self.last_activity_time = 0
+        # Last time this account's session did anything (prompt or reply). A
+        # running Claude Code session means a 5h window is (or was just) open.
+        self.last_prompt_at = 0
         self.lock = threading.Lock()
         self.running = False
         self.thread = None
@@ -202,7 +217,8 @@ class JsonlWatcher:
         # We process the lines to figure out what Claude is doing right now
         with self.lock:
             self.last_activity_time = time.time()
-            
+            self.last_prompt_at = self.last_activity_time
+
             for line in lines:
                 try:
                     obj = json.loads(line)
@@ -235,7 +251,7 @@ class JsonlWatcher:
                         if tools:
                             name, inp = tools[0]
                             self.current_activity = TOOL_ACTIVITY_MAP.get(name, "working")
-                            self.current_detail = _tool_detail(name, inp)
+                            self.current_detail = _tool_detail(name, inp, server.get_lang())
                         elif text_snippet:
                             self.current_activity = "writing"
                             self.current_detail = text_snippet

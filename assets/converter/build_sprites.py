@@ -12,6 +12,8 @@ sprite_<name>.h into the board's output directory:
     c3     128 px  ->  assets/generated/
     core2  176 px  ->  assets/generated/core2/
 
+The core2 run also writes logo_clawdio.h, the full-screen boot logo.
+
 Each PlatformIO env adds its directory to the include path, so the firmware
 includes the headers by bare name (sprite_idle.h) with no board conditionals.
 Requires Python 3 and Pillow.
@@ -55,6 +57,12 @@ def main():
         )
 
     print(f"Wrote {len(sheets)} headers to {out_dir}")
+
+    if args.board == "core2":
+        # The C3 keeps its Anthrive logo; only Core2 gets the full-screen Clawdio one.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from boot_logo import render
+        print(f"Wrote {render(out_dir)}")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 #include "state_machine.h"
 #include "app_state.h"
+#include "../i18n/i18n.h"
+#include "accounts.h"
 #include "../animation/anim_engine.h"
 #include "../display/display_engine.h"
 #include "../display/contextual_messenger.h"
@@ -18,6 +20,8 @@ static uint32_t    _state_enter_ms = 0;
 static uint32_t    _idle_counter_ms = 0;
 static bool        _escalation_fired = false;
 static bool        _debug_override = false;
+static volatile bool _swap_requested = false;  // set by the display task (touch swap), consumed by evaluate()
+static volatile bool _wake_requested = false;  // set by the display task (touch), consumed by evaluate()
 static uint8_t     _consecutive_errors = 0;
 static bool        _woke_up_recently = false;
 
@@ -37,26 +41,26 @@ static const char* _state_names[] = {
 static void _apply_display_chrome(app_state_t new_state) {
     // Apply Focus Mode and Gauge Mode for specific states
     if (new_state == STATE_CONNECTING_WIFI || new_state == STATE_BOOT) {
-        DisplayEngine::set_focus_mode(true, new_state == STATE_BOOT ? L("INICIANDO...", "BOOTING...") : L("CONECTANDO...", "CONNECTING..."));
+        DisplayEngine::set_focus_mode(true, new_state == STATE_BOOT ? I18n::tr(S_HL_BOOTING) : I18n::tr(S_HL_CONNECTING));
         DisplayEngine::set_gauge_mode(1); // GAUGE_MODE_LOADING
     } else if (new_state == STATE_WIFI_SETUP) {
-        DisplayEngine::set_focus_mode(true, L("CONFIGURAR WIFI", "SETUP WIFI"));
+        DisplayEngine::set_focus_mode(true, I18n::tr(S_HL_SETUP_WIFI));
         DisplayEngine::set_gauge_mode(1); // GAUGE_MODE_LOADING
     } else if (new_state == STATE_WIFI_FAILED) {
-        DisplayEngine::set_focus_mode(true, L("OFFLINE", "OFFLINE")); // identical in both languages
+        DisplayEngine::set_focus_mode(true, I18n::tr(S_HL_OFFLINE));
         DisplayEngine::set_gauge_mode(0); // NORMAL
     } else if (new_state == STATE_ERROR) {
         // g_app_data.last_error is a dynamic error-code string (not a
         // translatable literal) — left exactly as-is when present.
-        DisplayEngine::set_focus_mode(true, g_app_data.last_error[0] != '\0' ? g_app_data.last_error : L("ERRO DE API", "API ERROR"));
+        DisplayEngine::set_focus_mode(true, g_app_data.last_error[0] != '\0' ? g_app_data.last_error : I18n::tr(S_HL_API_ERROR));
         DisplayEngine::set_gauge_mode(0); // NORMAL
     } else if (new_state == STATE_RATE_LIMITED) {
-        DisplayEngine::set_focus_mode(true, L("CALMA AI! (429)", "EASY THERE! (429)"));
+        DisplayEngine::set_focus_mode(true, I18n::tr(S_RATELIM_0));
         DisplayEngine::set_gauge_mode(0); // NORMAL
     } else if (new_state == STATE_LOGIN_REQUIRED) {
         // "FACA LOGIN" (no cedilla) — the 5x7 bitmap font only covers ASCII
         // 32-126, matching the rest of the codebase's accent-free PT strings.
-        DisplayEngine::set_focus_mode(true, L("FACA LOGIN", "LOGIN REQUIRED"));
+        DisplayEngine::set_focus_mode(true, I18n::tr(S_LOGIN_0));
         DisplayEngine::set_gauge_mode(0); // NORMAL
     } else if (new_state == STATE_SLEEPING || new_state == STATE_YAWNING) {
         DisplayEngine::set_focus_mode(true, new_state == STATE_SLEEPING ? "Zzz..." : "");
@@ -195,6 +199,16 @@ bool StateMachine::evaluate() {
     if (_debug_override) return false;
 
     uint32_t now = millis();
+    // After an account swap a per-account problem screen (login required,
+    // rate limited, error) belongs to the account no longer displayed: skip
+    // its 5 s hold so this pass re-evaluates straight away. Done here, in the
+    // logic task, because _state_enter_ms is only ever written by it.
+    if (_swap_requested) {
+        _swap_requested = false;
+        if (_current_state == STATE_LOGIN_REQUIRED || _current_state == STATE_RATE_LIMITED || _current_state == STATE_ERROR) {
+            _state_enter_ms = now - 5001;
+        }
+    }
     uint32_t in_state_ms = now - _state_enter_ms;
     app_state_t next = _current_state;
     
@@ -286,8 +300,13 @@ bool StateMachine::evaluate() {
             if (session_pct >= low_pct)      { next = STATE_SAD; break; }
             if (session_pct >= warning_pct)  { next = STATE_LOW_TOKENS; break; }
             
-            // Idle timeout → sleeping
-            _idle_counter_ms += LOGIC_TICK_MS;
+            // Idle timeout → sleeping. The clock only runs while the hidden
+            // account is idle too (activity on either keeps the device awake).
+            if (Accounts::hidden_activity() != ACTIVITY_IDLE) {
+                _idle_counter_ms = 0;
+            } else {
+                _idle_counter_ms += LOGIC_TICK_MS;
+            }
             if (_idle_counter_ms >= IDLE_TIMEOUT_MS) {
                 next = STATE_YAWNING;
                 _idle_counter_ms = 0;
@@ -432,7 +451,7 @@ bool StateMachine::evaluate() {
 
         // --- SLEEPING ---
         case STATE_SLEEPING:
-            if (activity != ACTIVITY_IDLE) { next = STATE_YAWNING; }
+            if (activity != ACTIVITY_IDLE || Accounts::hidden_activity() != ACTIVITY_IDLE) { next = STATE_YAWNING; }
             if (wifi == APP_WIFI_FAILED) { next = STATE_WIFI_FAILED; }
             
             // Deep sleep text after 10 minutes (600000 ms)
@@ -445,7 +464,7 @@ bool StateMachine::evaluate() {
         case STATE_YAWNING:
             // Yawn animation plays once, then transitions
             if (in_state_ms > YAWN_DURATION_MS) {
-                if (activity != ACTIVITY_IDLE) {
+                if (activity != ACTIVITY_IDLE || Accounts::hidden_activity() != ACTIVITY_IDLE) {
                     next = STATE_IDLE;  // Wake up!
                 } else {
                     next = STATE_SLEEPING;
@@ -485,6 +504,16 @@ bool StateMachine::evaluate() {
             break;
     }
     
+    // A touch woke the device: back to idle (the idle timer restarts, so it
+    // sleeps again only after IDLE_TIMEOUT_MS). A pending WiFi failure wins.
+    if (_wake_requested) {
+        _wake_requested = false;
+        if ((_current_state == STATE_SLEEPING || _current_state == STATE_YAWNING) &&
+            (next == _current_state || next == STATE_YAWNING)) {
+            next = STATE_IDLE;
+        }
+    }
+
     // Reset idle counter when not idle
     if (_current_state != STATE_IDLE) {
         _idle_counter_ms = 0;
@@ -567,4 +596,12 @@ void StateMachine::exit_debug_override() {
 
 bool StateMachine::is_debug_override() {
     return _debug_override;
+}
+
+void StateMachine::request_wake() {
+    _wake_requested = true;
+}
+
+void StateMachine::on_account_swap() {
+    _swap_requested = true;
 }

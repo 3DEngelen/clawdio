@@ -5,6 +5,9 @@
         "platformio.platformio-ide"
     ],
     "unwantedRecommendations": [
-        "ms-vscode.cpptools-extension-pack"
+        "ms-vscode.cpptools-extension-pack",
+        // platformio.ini pins the PlatformIO espressif32@^6.9.0 platform (Arduino core 2.x);
+        // pioarduino targets Arduino core 3.x, which dropped ledcSetup and breaks the C3 build.
+        "pioarduino.pioarduino-ide"
     ]
 }

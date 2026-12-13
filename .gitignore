@@ -14,3 +14,6 @@ installer/.venv/
 
 # Local WiFi/API credentials (copy from secrets.example.h)
 src/config/secrets.h
+
+# uv virtualenv (daemon)
+daemon/.venv/

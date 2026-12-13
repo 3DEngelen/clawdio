@@ -34,10 +34,10 @@ namespace WifiProvisioning {
     // Check if a language preference has been saved
     bool has_lang_pref();
 
-    // Get the saved language ("pt" or "en") into `lang`. Returns true if found.
+    // Get the saved language code into `lang`. Returns true if found.
     bool get_lang_pref(char* lang, size_t lang_len);
 
-    // Save the language preference ("pt" or "en")
+    // Save the language preference (a compiled-in code, see src/i18n)
     void save_lang_pref(const char* lang);
 
 } // namespace WifiProvisioning

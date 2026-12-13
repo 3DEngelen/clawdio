@@ -5,6 +5,7 @@
 
 // Subsystem includes
 #include "display/display_engine.h"
+#include "i18n/i18n.h"
 #include "display/display_task.h"
 #include "animation/anim_task.h"
 #include "state/logic_task.h"
@@ -33,7 +34,7 @@ void setup() {
     DBG_INIT(115200);
     LOG_MAIN("=== Claude Code Companion ===");
     LOG_MAIN("Firmware v1.0.0");
-    LOG_MAIN("ESP32 Super Mini + GC9A01 240x240");
+    LOG_MAIN("Board: %s", BOARD_NAME);
     LOG_MAIN("Free heap: %d bytes", ESP.getFreeHeap());
     
     // 2. Initialize display engine (includes GC9A01 init)
@@ -45,7 +46,7 @@ void setup() {
     DisplayEngine::play_boot_animation();
     
     // Set initial UI state
-    DisplayEngine::update_notification(L("Conectando...", "Connecting..."));
+    DisplayEngine::update_notification(I18n::tr(S_CONNECTING_SHORT));
     DisplayEngine::update_gauge(0.0f);
     DisplayEngine::update_percentage_text("0%");
     DisplayEngine::update_wifi_icon(0);

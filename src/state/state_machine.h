@@ -44,4 +44,13 @@ namespace StateMachine {
 
     bool is_debug_override();
 
+    // Ask the logic task to wake the device from SLEEPING/YAWNING on its next
+    // tick (back to IDLE, backlight full). Safe to call from another task; a
+    // request made while awake is discarded.
+    void request_wake();
+    // Call after the displayed account changed, so a per-account problem
+    // screen (login required etc.) is re-evaluated at once. Safe to call from
+    // another task: it only posts a request for the logic task's next tick.
+    void on_account_swap();
+
 } // namespace StateMachine

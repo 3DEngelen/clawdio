@@ -4,6 +4,9 @@
 // C3 board layout — ESP32-C3 + GC9A01 240x240 round display
 // =============================================================
 
+// --- Identity (boot log banner) ---
+#define BOARD_NAME "ESP32-C3 Super Mini + GC9A01 240x240"
+
 // --- Display ---
 #define SCREEN_WIDTH       240
 #define SCREEN_HEIGHT      240
@@ -46,12 +49,20 @@
 #define GAUGE_SESSION_START_DEG      225.0f   // Start angle (degrees)
 #define GAUGE_SESSION_SWEEP_DEG      270.0f   // End angle is start + sweep (495)
 
-// Weekly (7d) gauge arc. The C3 has no room for one: the weekly value is a
-// text badge instead. A board with a weekly arc sets HAS_WEEKLY_ARC to 1 and
-// defines GAUGE_WEEKLY_{CENTER_X,CENTER_Y,RADIUS_OUTER,RADIUS_INNER,START_DEG,SWEEP_DEG}.
-#define HAS_WEEKLY_ARC       0
+// Hero layout (remaining-usage view with a weekly bar, Core2). The C3 has no room: the weekly value is a
+// text badge instead. A board with the hero layout sets HAS_HERO_LAYOUT to 1 and
+// defines the HERO_* block (see core2/board_layout.h).
+#define HAS_HERO_LAYOUT      0
+
+// Boot screen: 1 = full-screen Clawdio logo (logo_clawdio.h), 0 = small Anthrive logo.
+#define HAS_CLAWDIO_BOOT_LOGO 0
+
+// No touch and no second account on the C3: no header strip.
+#define HAS_HEADER_STRIP     0
 
 // Focus mode (mascot centered, text larger)
+#define FOCUS_SPRITE_X       SPRITE_X         // already centred on the round panel
+#define FOCUS_TEXT_CENTER_X  TEXT_CENTER_X
 #define FOCUS_SPRITE_Y       56    // (SCREEN_HEIGHT - SPRITE_HEIGHT) / 2
 #define FOCUS_NOTIF_Y        188   // Below the focus-mode mascot (56 + 128 = 184)
 #define FOCUS_WIFI_X         114
