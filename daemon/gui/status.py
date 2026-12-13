@@ -26,12 +26,57 @@ def device_text(connected):
     return i18n.tr("dashboard.device.connected" if connected else "dashboard.device.disconnected")
 
 
+def login_state(acc):
+    """Login state of one account's payload (flat fields or the nested a2):
+    'expired' / 'no_token' when the daemon reported that error, 'stale' when
+    there is no usable data (stale or none yet), else 'ok'. Derived only from
+    the existing ok / st / err fields."""
+    err = acc.get("err")
+    if err == "token_expired":
+        return "expired"
+    if err == "no_token":
+        return "no_token"
+    if acc.get("st") or not acc.get("ok"):
+        return "stale"
+    return "ok"
+
+
+def needs_login(state):
+    return state in ("expired", "no_token")
+
+
+def login_text(state):
+    key = "login.needed" if needs_login(state) else f"login.{state}"
+    return i18n.tr(key)
+
+
+def login_hint(config_dir):
+    """Tells the user how to log in again for the account's config folder."""
+    if config_dir:
+        return i18n.tr("login.hint.dir", dir=config_dir)
+    return i18n.tr("login.hint.default", dir="~/.claude")
+
+
+def account_login_line(acc, config_dir):
+    """Accounts page line: the state, plus the instruction when login is needed."""
+    state = login_state(acc)
+    text = login_text(state)
+    if needs_login(state):
+        text += " - " + login_hint(config_dir)
+    return text
+
+
+def _account_status(acc):
+    state = login_state(acc)
+    return login_text(state) if needs_login(state) else health_text(acc.get("hs"))
+
+
 def accounts_text(state):
     a2 = state.get("a2")
     if not a2:
-        return i18n.tr("tray.accounts.one", health=health_text(state.get("hs")))
+        return i18n.tr("tray.accounts.one", health=_account_status(state))
     items = [
-        i18n.tr("tray.accounts.item", label=acc.get("lbl", ""), health=health_text(acc.get("hs")))
+        i18n.tr("tray.accounts.item", label=acc.get("lbl", ""), health=_account_status(acc))
         for acc in (state, a2)
     ]
     return i18n.tr("tray.accounts", list=", ".join(items))

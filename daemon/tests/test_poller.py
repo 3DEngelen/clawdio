@@ -254,3 +254,14 @@ def test_account_without_token_is_not_retried_every_tick():
     assert not p.due()  # next 1 s tick must not retry
     clock[0] += 120
     assert p.due()  # but a re-login is picked up within a couple of minutes
+
+
+def test_stale_publish_clears_a_previous_token_error():
+    server.configure_accounts(["A"])
+    p, clock, _ = clocked([({"error": "token_expired"}, 60), FAIL])
+    p.fetch()
+    assert status()["err"] == "token_expired"
+    clock.t += 4000
+    p.fetch()  # transient failure after a good fetch -> stale publish
+    body = status()
+    assert body["st"] is True and not body.get("err")

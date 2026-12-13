@@ -164,7 +164,7 @@ class AccountPoller:
             self.policy.record_failure(now, wait_time)
         pi = self._poll_interval_now(now)
         if self.last_valid_data:
-            self._publish({"st": True, "ok": True, "pi": pi, **self._health_fields()})
+            self._publish({"st": True, "ok": True, "err": None, "pi": pi, **self._health_fields()})
         else:
             self._publish({"ok": False, "st": False, "err": "api_error", "pi": pi,
                            **self._health_fields()})

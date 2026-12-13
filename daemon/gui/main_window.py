@@ -815,6 +815,8 @@ class SettingsPage(QWidget):
         self.accounts_help.setWordWrap(True)
         form_layout.addWidget(self.accounts_help)
         self._account_edits = []
+        self._login_labels = []
+        self._last_state = {}
         existing = parse_accounts(gui_settings.get_accounts_spec())
         for i in range(2):
             row = QHBoxLayout()
@@ -830,7 +832,12 @@ class SettingsPage(QWidget):
             row.addWidget(label_edit)
             row.addWidget(dir_edit, 1)
             form_layout.addLayout(row)
+            login_label = QLabel()
+            login_label.setWordWrap(True)
+            login_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            form_layout.addWidget(login_label)
             self._account_edits.append((label_edit, dir_edit))
+            self._login_labels.append(login_label)
 
         # setChecked() below reflects the *stored preference* only - it must
         # NOT trigger a real registry write just from building this page, so
@@ -914,6 +921,7 @@ class SettingsPage(QWidget):
 
         i18n.registry.language_changed.connect(self.retranslate_ui)
         self.retranslate_ui()
+        controller.stateChanged.connect(self.on_state_changed)
 
     def retranslate_ui(self):
         self.title.setText(i18n.tr("settings.title"))
@@ -931,6 +939,7 @@ class SettingsPage(QWidget):
             dir_edit.setPlaceholderText(
                 i18n.tr("settings.account_dir_ph_1") if i == 0 else i18n.tr("settings.account_dir_ph_2")
             )
+        self._render_login_states()
         self.token_thresholds_title.setText(i18n.tr("settings.token_thresholds_title"))
         self.token_thresholds_help.setText(i18n.tr("settings.token_thresholds_help"))
         self.token_warning_label.setText(i18n.tr("settings.token_warning_label"))
@@ -940,6 +949,24 @@ class SettingsPage(QWidget):
         self.tray_check.setText(i18n.tr("settings.tray_label"))
         self.about_title.setText(i18n.tr("settings.about_title"))
         self.about_text.setText(i18n.tr("settings.about_text"))
+
+    def on_state_changed(self, state):
+        self._last_state = state
+        self._render_login_states()
+
+    def _render_login_states(self):
+        """One line per configured account: its login state, with the
+        `claude login` instruction and config folder when login is needed."""
+        accounts = self.controller.accounts
+        payloads = [self._last_state, self._last_state.get("a2") or {}]
+        for i, label in enumerate(self._login_labels):
+            if i >= len(accounts):
+                label.hide()
+                continue
+            line = gui_status.account_login_line(payloads[i], accounts[i].config_dir)
+            name = accounts[i].label or (i18n.tr("settings.account_n", n=i + 1))
+            label.setText(f"{name}: {line}")
+            label.show()
 
     def _on_language_changed(self, index):
         if not (0 <= index < len(self._LANGUAGE_OPTIONS)):
@@ -969,6 +996,8 @@ class SettingsPage(QWidget):
         spec = ";".join(parts)
         gui_settings.set_accounts_spec(spec)
         self.controller.set_accounts(spec)
+        self._last_state = {}  # old payloads do not describe the new accounts
+        self._render_login_states()
 
     def _on_poll_changed(self, value):
         gui_settings.set_poll_interval(value)
