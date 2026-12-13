@@ -127,11 +127,10 @@ class StatusPayload:
         self._merge(1, {"lang": code or None})
 
     def set_thresholds(self, warning, low, critical):
-        """Usage-% Thresholds; None for all three leaves them out (unset)."""
-        if warning is None and low is None and critical is None:
-            self._merge(1, dict.fromkeys(_THRESHOLD_KEYS))
-        else:
-            self._merge(1, dict(zip(_THRESHOLD_KEYS, (int(warning), int(low), int(critical)))))
+        """Usage-% Thresholds; each one given as None is left out (unset)."""
+        values = (warning, low, critical)
+        self._merge(1, {k: None if v is None else int(v)
+                        for k, v in zip(_THRESHOLD_KEYS, values)})
 
     def set_mode_override(self, state_key):
         """Forces an Expression state on the Device (Gallery/Custom Mode)."""

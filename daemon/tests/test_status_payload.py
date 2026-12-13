@@ -238,6 +238,13 @@ def test_thresholds_can_be_set_and_unset():
     assert not {"twp", "tlp", "tcp"} & set(p.snapshot())
 
 
+def test_each_threshold_can_be_unset_on_its_own():
+    p = StatusPayload()
+    p.set_thresholds(40, None, 90)
+    body = p.snapshot()
+    assert (body["twp"], body["tcp"]) == (40, 90) and "tlp" not in body
+
+
 def test_mode_override_is_forced_and_released():
     p = StatusPayload()
     assert "dbg_state" not in p.snapshot()
