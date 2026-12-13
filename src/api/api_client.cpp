@@ -2,6 +2,7 @@
 #include "../config/config.h"
 #include "../config/secrets.h"
 #include "../state/app_state.h"
+#include "../i18n/i18n.h"
 #include "../state/state_machine.h"
 #include "../state/accounts.h"
 #include "../display/display_engine.h"
@@ -30,7 +31,7 @@ bool ApiClient::discover_server() {
     if (_dynamic_endpoint.length() > 0) return true;
     
     LOG_API("Starting UDP Discovery...");
-    DisplayEngine::update_notification(L("Procurando PC...", "Searching for PC..."));
+    DisplayEngine::update_notification(I18n::tr(S_SEARCHING_PC));
     
     _udp.begin(DISCOVERY_PORT);
     
@@ -65,7 +66,7 @@ bool ApiClient::discover_server() {
     }
     
     LOG_API("Discovery timeout.");
-    DisplayEngine::update_notification(L("PC Nao Encontrado", "PC Not Found"));
+    DisplayEngine::update_notification(I18n::tr(S_PC_NOT_FOUND));
     _udp.stop();
     return false;
 }
@@ -142,9 +143,7 @@ bool ApiClient::fetch_status() {
     
     if (_dynamic_endpoint.length() == 0) {
         if (!discover_server()) {
-            // "PC OFFLINE" — identical in both languages, still routed
-            // through L() for consistency/searchability.
-            strncpy(g_app_data.last_error, L("PC OFFLINE", "PC OFFLINE"), sizeof(g_app_data.last_error));
+            strncpy(g_app_data.last_error, I18n::tr(S_PC_OFFLINE), sizeof(g_app_data.last_error));
             g_app_data.activity = ACTIVITY_ERROR;
             Accounts::set_link_ok(false);
             return false;
@@ -160,12 +159,10 @@ bool ApiClient::fetch_status() {
         LOG_API("HTTP error: %d", httpCode);
         _http.end();
         g_app_data.tokens.valid = false;
-        // "DAEMON OFFLINE" — identical in both languages, still routed
-        // through L() for consistency/searchability.
-        strncpy(g_app_data.last_error, L("DAEMON OFFLINE", "DAEMON OFFLINE"), sizeof(g_app_data.last_error));
+        strncpy(g_app_data.last_error, I18n::tr(S_DAEMON_OFFLINE), sizeof(g_app_data.last_error));
         g_app_data.activity = ACTIVITY_ERROR;
         Accounts::set_link_ok(false);
-        DisplayEngine::update_notification(L("DAEMON OFFLINE", "DAEMON OFFLINE"));
+        DisplayEngine::update_notification(I18n::tr(S_DAEMON_OFFLINE));
         return false;
     }
     
@@ -208,7 +205,7 @@ bool ApiClient::fetch_status() {
         strcpy(g_app_data.tokens.source, "api");
     }
 
-    // 'lang': UI language ("pt"/"en") for on-screen text. Omitted payloads
+    // 'lang': UI language (e.g. "en", "pt", "nl"; unknown codes fall back to English) for on-screen text. Omitted payloads
     // (e.g. from the CLI, which has no language concept) leave the current
     // value untouched rather than resetting to the default — a single
     // dropped/malformed packet shouldn't flip the language back.

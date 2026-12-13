@@ -64,3 +64,14 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -I src/display tests/header_strip_test.cpp -o header_strip_test
           ./header_strip_test
+
+      - name: Language lookup, fallback and cycle logic
+        run: |
+          g++ -std=c++17 -Wall -I src/i18n tests/i18n_core_test.cpp -o i18n_core_test
+          ./i18n_core_test
+
+      - name: Language files are ASCII only
+        run: |
+          if LC_ALL=C grep -n $'[^\t -~]' src/i18n/*; then
+            echo "Non-ASCII text in src/i18n (the on-device font has no accents)"; exit 1
+          fi

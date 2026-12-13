@@ -22,7 +22,7 @@ app_data_t g_app_data = {
     false,                  // weekly_reset
     "",                     // last_error
     "",                     // activity_detail
-    "pt"                    // lang
+    "en"                    // lang
 };
 
 // State → Animation mapping table

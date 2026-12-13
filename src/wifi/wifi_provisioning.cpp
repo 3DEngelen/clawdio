@@ -1,5 +1,6 @@
 #include "wifi_provisioning.h"
 #include "../utils/debug.h"
+#include "../i18n/i18n.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
@@ -77,7 +78,7 @@ namespace WifiProvisioning {
     static void handleLang() {
         if (_server.hasArg("v")) {
             String v = _server.arg("v");
-            if (v == "en" || v == "pt") {
+            if (I18n::supported(v.c_str())) {
                 save_lang_pref(v.c_str());
                 _server.send(200, "text/plain", "ok");
                 return;
@@ -88,7 +89,7 @@ namespace WifiProvisioning {
 
     static const char* _html_page = R"=====(
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -124,49 +125,40 @@ namespace WifiProvisioning {
 <body>
     <div class="container">
         <img class="logo" src="data:image/png;base64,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" alt="ANTHRIVE">
-        <h2 data-i18n="title">Configurar WiFi</h2>
-        <p class="subtitle" data-i18n="subtitle">Conecte o ClawdIO a sua rede</p>
+        <h2 data-i18n="title"></h2>
+        <p class="subtitle" data-i18n="subtitle"></p>
 
-        <div class="lang-toggle">
-            <button type="button" class="lang-btn" id="btn-pt" onclick="applyLang('pt')">PT</button>
-            <button type="button" class="lang-btn" id="btn-en" onclick="applyLang('en')">EN</button>
-        </div>
+        <div class="lang-toggle" id="lang-toggle"></div>
 
-        <label data-i18n="networks">Redes encontradas</label>
+        <label data-i18n="networks"></label>
         <div class="networks" id="networks">
-            <div class="scanning" data-i18n="scanning">Procurando redes...</div>
+            <div class="scanning" data-i18n="scanning"></div>
         </div>
-        <div class="rescan"><a onclick="pollNetworks()" data-i18n="rescan">Atualizar</a></div>
+        <div class="rescan"><a onclick="pollNetworks()" data-i18n="rescan"></a></div>
 
         <form action="/save" method="POST">
-            <label for="ssid" data-i18n="ssid_label">Rede WiFi (SSID)</label>
-            <input type="text" id="ssid" name="ssid" required data-i18n-placeholder="ssid_placeholder" placeholder="Nome da rede">
+            <label for="ssid" data-i18n="ssid_label"></label>
+            <input type="text" id="ssid" name="ssid" required data-i18n-placeholder="ssid_placeholder">
 
-            <label for="pass" data-i18n="pass_label">Senha</label>
-            <input type="password" id="pass" name="pass" data-i18n-placeholder="pass_placeholder" placeholder="Deixe em branco se for aberta">
+            <label for="pass" data-i18n="pass_label"></label>
+            <input type="password" id="pass" name="pass" data-i18n-placeholder="pass_placeholder">
 
-            <button type="submit" data-i18n="submit">Salvar e Conectar</button>
+            <button type="submit" data-i18n="submit"></button>
         </form>
     </div>
 
     <script>
-        const I18N = {
-            pt: {
-                title: "Configurar WiFi", subtitle: "Conecte o ClawdIO a sua rede",
-                networks: "Redes encontradas", scanning: "Procurando redes...", rescan: "Atualizar",
-                ssid_label: "Rede WiFi (SSID)", ssid_placeholder: "Nome da rede",
-                pass_label: "Senha", pass_placeholder: "Deixe em branco se for aberta",
-                submit: "Salvar e Conectar"
-            },
-            en: {
-                title: "Setup WiFi", subtitle: "Connect ClawdIO to your network",
-                networks: "Networks found", scanning: "Scanning for networks...", rescan: "Refresh",
-                ssid_label: "WiFi network (SSID)", ssid_placeholder: "Network name",
-                pass_label: "Password", pass_placeholder: "Leave blank if open",
-                submit: "Save & Connect"
-            }
-        };
-        let currentLang = (navigator.language || "pt").toLowerCase().startsWith("en") ? "en" : "pt";
+)=====";
+
+    // Second half of the page; the I18N/LANGS/SAVED constants are generated
+    // between the two halves from the compiled-in language tables.
+    static const char* _html_tail = R"=====(
+        function pickLang() {
+            if (SAVED) return SAVED;
+            var n = (navigator.language || "en").toLowerCase().slice(0, 2);
+            return I18N[n] ? n : "en";
+        }
+        let currentLang = pickLang();
         let lastNetworks = [];
 
         function applyLang(lang) {
@@ -177,9 +169,10 @@ namespace WifiProvisioning {
             document.querySelectorAll("[data-i18n-placeholder]").forEach(function (el) {
                 el.placeholder = I18N[lang][el.getAttribute("data-i18n-placeholder")];
             });
-            document.getElementById("btn-pt").classList.toggle("active", lang === "pt");
-            document.getElementById("btn-en").classList.toggle("active", lang === "en");
-            document.documentElement.lang = lang === "en" ? "en" : "pt-BR";
+            LANGS.forEach(function (c) {
+                document.getElementById("btn-" + c).classList.toggle("active", c === lang);
+            });
+            document.documentElement.lang = lang;
             fetch("/lang?v=" + lang).catch(function () {});
         }
 
@@ -221,6 +214,16 @@ namespace WifiProvisioning {
             }).catch(function () {});
         }
 
+        var toggle = document.getElementById("lang-toggle");
+        LANGS.forEach(function (c) {
+            var b = document.createElement("button");
+            b.type = "button";
+            b.className = "lang-btn";
+            b.id = "btn-" + c;
+            b.textContent = c.toUpperCase();
+            b.onclick = function () { applyLang(c); };
+            toggle.appendChild(b);
+        });
         applyLang(currentLang);
         pollNetworks();
         setInterval(pollNetworks, 3000);
@@ -229,8 +232,61 @@ namespace WifiProvisioning {
 </html>
 )=====";
 
+    // Escapes text for a double-quoted JS string. Table text is ASCII, so only
+    // backslash and quote need care.
+    static void _js_escape_into(String& out, const char* s) {
+        for (; *s; s++) {
+            if (*s == '"' || *s == '\\') out += '\\';
+            out += *s;
+        }
+    }
+
+    // Builds `const I18N = {...}; const LANGS = [...]; const SAVED = "..";`
+    // from the compiled-in languages (English first), so the portal's toggle
+    // and dictionary always match what the firmware was built with.
+    static String _build_i18n_js() {
+        struct { const char* key; i18n_id_t id; } keys[] = {
+            { "title", S_P_TITLE }, { "subtitle", S_P_SUBTITLE },
+            { "networks", S_P_NETWORKS }, { "scanning", S_P_SCANNING }, { "rescan", S_P_RESCAN },
+            { "ssid_label", S_P_SSID_LABEL }, { "ssid_placeholder", S_P_SSID_PH },
+            { "pass_label", S_P_PASS_LABEL }, { "pass_placeholder", S_P_PASS_PH },
+            { "submit", S_P_SUBMIT },
+        };
+        String js = "        const I18N = {";
+        String langs = "        const LANGS = [";
+        for (int l = 0; l < I18n::count(); l++) {
+            const char* code = I18n::code_at(l);
+            js += l ? ",\"" : "\"";
+            js += code;
+            js += "\":{";
+            for (unsigned k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+                js += k ? ",\"" : "\"";
+                js += keys[k].key;
+                js += "\":\"";
+                _js_escape_into(js, I18n::tr(code, keys[k].id));
+                js += '"';
+            }
+            js += '}';
+            langs += l ? ",\"" : "\"";
+            langs += code;
+            langs += '"';
+        }
+        js += "};\n";
+        langs += "];\n";
+
+        // A saved device language (if still compiled in) wins over the browser's.
+        char saved[3] = "";
+        if (!get_lang_pref(saved, sizeof(saved)) || !I18n::supported(saved)) saved[0] = '\0';
+        return js + langs + "        const SAVED = \"" + saved + "\";\n";
+    }
+
     static void handleRoot() {
-        _server.send(200, "text/html", _html_page);
+        _server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+        _server.send(200, "text/html", "");
+        _server.sendContent(_html_page);
+        _server.sendContent(_build_i18n_js());
+        _server.sendContent(_html_tail);
+        _server.sendContent("");
     }
 
     static void handleSave() {
@@ -240,14 +296,13 @@ namespace WifiProvisioning {
 
             save_credentials(ssid.c_str(), pass.c_str());
 
-            char lang[3] = "pt";
-            get_lang_pref(lang, sizeof(lang));
-            bool en = (strcmp(lang, "en") == 0);
+            char saved[3] = "en";
+            get_lang_pref(saved, sizeof(saved));
+            const char* lang = I18n::normalize(saved);
 
-            String title = en ? "Credentials saved!" : "Credenciais salvas!";
-            String body = en
-                ? ("<p>ClawdIO will restart and try connecting to <b>" + ssid + "</b>.</p><p>You can close this page.</p>")
-                : ("<p>O ClawdIO vai reiniciar e tentar conectar a rede <b>" + ssid + "</b>.</p><p>Pode fechar esta pagina.</p>");
+            String title = I18n::tr(lang, S_P_SAVED_TITLE);
+            String body = String("<p>") + I18n::tr(lang, S_P_SAVED_PRE) + "<b>" + ssid + "</b>" +
+                          I18n::tr(lang, S_P_SAVED_POST) + "</p><p>" + I18n::tr(lang, S_P_SAVED_CLOSE) + "</p>";
 
             String success_html =
                 "<html><head><meta name='viewport' content='width=device-width, initial-scale=1.0'>"

@@ -1,5 +1,6 @@
 #include "accounts.h"
 #include "../display/display_engine.h"
+#include "../i18n/i18n.h"
 
 #include <string.h>
 
@@ -62,11 +63,11 @@ void Accounts::publish() {
     DisplayEngine::update_tokens(t);
 
     if (!t.valid && _is_login_error(g_app_data.last_error)) {
-        DisplayEngine::update_notification(L("FACA LOGIN", "LOGIN REQUIRED"));
+        DisplayEngine::update_notification(I18n::tr(S_LOGIN_0));
     } else if (!t.valid && !t.stale) {
-        DisplayEngine::update_notification(L("FALHA NA AUTH", "Auth FAILED"));
+        DisplayEngine::update_notification(I18n::tr(S_AUTH_FAILED));
     } else if (t.stale) {
-        DisplayEngine::update_notification(L("DADOS DESATUALIZADOS", "Data STALE"));
+        DisplayEngine::update_notification(I18n::tr(S_DATA_STALE));
     } else {
         DisplayEngine::update_notification("");
     }

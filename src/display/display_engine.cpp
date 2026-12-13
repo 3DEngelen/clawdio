@@ -1,4 +1,5 @@
 #include "display_engine.h"
+#include "../i18n/i18n.h"
 #include "panel.h"
 #include "gauge_renderer.h"
 #include "text_renderer.h"
@@ -131,7 +132,7 @@ static void _render_percentage() {
     TextRenderer::draw_string(TEXT_CENTER_X, PCT_TEXT_Y + _content_dy, _pct_text, color, true, 4);
 
     // Draw Used
-    TextRenderer::draw_string(TEXT_CENTER_X, USED_TEXT_Y + _content_dy, "Used", COLOR_TEXT_PRIMARY, true, 1);
+    TextRenderer::draw_string(TEXT_CENTER_X, USED_TEXT_Y + _content_dy, I18n::tr(S_USED), COLOR_TEXT_PRIMARY, true, 1);
 }
 
 static void _render_timer() {

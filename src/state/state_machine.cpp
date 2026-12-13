@@ -1,5 +1,6 @@
 #include "state_machine.h"
 #include "app_state.h"
+#include "../i18n/i18n.h"
 #include "accounts.h"
 #include "../animation/anim_engine.h"
 #include "../display/display_engine.h"
@@ -39,26 +40,26 @@ static const char* _state_names[] = {
 static void _apply_display_chrome(app_state_t new_state) {
     // Apply Focus Mode and Gauge Mode for specific states
     if (new_state == STATE_CONNECTING_WIFI || new_state == STATE_BOOT) {
-        DisplayEngine::set_focus_mode(true, new_state == STATE_BOOT ? L("INICIANDO...", "BOOTING...") : L("CONECTANDO...", "CONNECTING..."));
+        DisplayEngine::set_focus_mode(true, new_state == STATE_BOOT ? I18n::tr(S_HL_BOOTING) : I18n::tr(S_HL_CONNECTING));
         DisplayEngine::set_gauge_mode(1); // GAUGE_MODE_LOADING
     } else if (new_state == STATE_WIFI_SETUP) {
-        DisplayEngine::set_focus_mode(true, L("CONFIGURAR WIFI", "SETUP WIFI"));
+        DisplayEngine::set_focus_mode(true, I18n::tr(S_HL_SETUP_WIFI));
         DisplayEngine::set_gauge_mode(1); // GAUGE_MODE_LOADING
     } else if (new_state == STATE_WIFI_FAILED) {
-        DisplayEngine::set_focus_mode(true, L("OFFLINE", "OFFLINE")); // identical in both languages
+        DisplayEngine::set_focus_mode(true, I18n::tr(S_HL_OFFLINE));
         DisplayEngine::set_gauge_mode(0); // NORMAL
     } else if (new_state == STATE_ERROR) {
         // g_app_data.last_error is a dynamic error-code string (not a
         // translatable literal) — left exactly as-is when present.
-        DisplayEngine::set_focus_mode(true, g_app_data.last_error[0] != '\0' ? g_app_data.last_error : L("ERRO DE API", "API ERROR"));
+        DisplayEngine::set_focus_mode(true, g_app_data.last_error[0] != '\0' ? g_app_data.last_error : I18n::tr(S_HL_API_ERROR));
         DisplayEngine::set_gauge_mode(0); // NORMAL
     } else if (new_state == STATE_RATE_LIMITED) {
-        DisplayEngine::set_focus_mode(true, L("CALMA AI! (429)", "EASY THERE! (429)"));
+        DisplayEngine::set_focus_mode(true, I18n::tr(S_RATELIM_0));
         DisplayEngine::set_gauge_mode(0); // NORMAL
     } else if (new_state == STATE_LOGIN_REQUIRED) {
         // "FACA LOGIN" (no cedilla) — the 5x7 bitmap font only covers ASCII
         // 32-126, matching the rest of the codebase's accent-free PT strings.
-        DisplayEngine::set_focus_mode(true, L("FACA LOGIN", "LOGIN REQUIRED"));
+        DisplayEngine::set_focus_mode(true, I18n::tr(S_LOGIN_0));
         DisplayEngine::set_gauge_mode(0); // NORMAL
     } else if (new_state == STATE_SLEEPING || new_state == STATE_YAWNING) {
         DisplayEngine::set_focus_mode(true, new_state == STATE_SLEEPING ? "Zzz..." : "");
