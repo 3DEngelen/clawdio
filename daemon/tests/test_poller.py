@@ -278,3 +278,10 @@ def test_connection_errors_retry_soon_without_climbing_the_ladder():
     assert p.policy.failures == 0
     assert p.fetch() is True  # WiFi back: data resumes at the next retry
     assert len(calls) == 6
+
+
+def test_real_retry_after_of_ten_seconds_still_climbs_the_ladder():
+    server.configure_accounts(["A"])
+    p, clock, _ = clocked([(None, 10)])  # plain 10, not a connection error
+    p.fetch()
+    assert p.policy.backoff_until - clock.t == 600 and p.policy.failures == 1

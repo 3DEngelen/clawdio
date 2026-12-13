@@ -1,4 +1,5 @@
 ﻿; ---------------------------------------------------------------------------
+; NOTE: keep this file saved as UTF-8 WITH BOM; the pt CustomMessages have accents.
 ; ClawdIO -- Inno Setup installer script
 ;
 ; Builds a per-user (no admin required) installer for the ClawdIO desktop

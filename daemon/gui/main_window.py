@@ -342,9 +342,7 @@ class DashboardPage(QWidget):
         self.conn_http_label = QLabel("")
         self.conn_udp_label = QLabel()
         self.setup_title_label = QLabel()
-        self.setup_title_label.setObjectName("connLine")
         self.setup_steps_label = QLabel()
-        self.setup_steps_label.setObjectName("connLine")
         self.setup_steps_label.setWordWrap(True)
         for lbl in (self.conn_http_label, self.conn_udp_label,
                     self.setup_title_label, self.setup_steps_label):
@@ -408,6 +406,9 @@ class DashboardPage(QWidget):
 
     def _render_device(self):
         self.device_label.setText(gui_status.device_text(self._last_device_connected))
+        # Onboarding steps only matter until a device has connected.
+        for lbl in (self.setup_title_label, self.setup_steps_label):
+            lbl.setVisible(not self._last_device_connected)
 
     def _refresh_connection_info(self):
         self.conn_http_label.setText(

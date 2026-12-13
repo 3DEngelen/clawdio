@@ -75,7 +75,10 @@ def effective_start_with_windows():
     registry is unavailable."""
     if autostart.winreg is None:
         return get_start_with_windows()
-    return autostart.is_enabled()
+    live = autostart.is_enabled()
+    if live != get_start_with_windows():
+        _settings().setValue("start_with_windows", live)  # keep the preference in step
+    return live
 
 
 def set_start_with_windows(enabled):

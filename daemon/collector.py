@@ -6,7 +6,12 @@ import logging
 USER_AGENT = "clawdio-daemon/0.1"
 # Returned as the wait when a request never reached the server (offline, DNS,
 # timeout). The poller retries these soon instead of climbing the backoff ladder.
-CONNECTION_ERROR_WAIT = 10
+class ConnectionWait(float):
+    """A wait that marks a connection error. Detected by type, not value, so a
+    real Retry-After of 10 s is never mistaken for being offline."""
+
+
+CONNECTION_ERROR_WAIT = ConnectionWait(10)
 API_URL = "https://api.anthropic.com/v1/messages"
 PAYLOAD = {
     "model": "claude-haiku-4-5-20251001",
