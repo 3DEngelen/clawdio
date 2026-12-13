@@ -1,20 +1,31 @@
 name: Build firmware
 
-# Compile-only check of every firmware env. Add new boards to the matrix.
+# Compile-only check of every firmware env. The matrix is generated from platformio.ini
+# (.github/scripts/pio_envs.py), so adding a board needs no edit here.
 on:
   push:
-    paths: ["src/**", "tests/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml"]
+    paths: ["src/**", "tests/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml", ".github/scripts/**"]
   pull_request:
-    paths: ["src/**", "tests/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml"]
+    paths: ["src/**", "tests/**", "platformio.ini", "assets/**", "daemon/**", ".github/workflows/build-firmware.yml", ".github/scripts/**"]
   workflow_dispatch: {}
 
 jobs:
+  envs:
+    runs-on: ubuntu-latest
+    outputs:
+      envs: ${{ steps.list.outputs.envs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: echo "envs=$(python3 .github/scripts/pio_envs.py)" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: envs
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        env: [esp32-super-mini, m5stack-core2]
+        env: ${{ fromJSON(needs.envs.outputs.envs) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,6 +65,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: PlatformIO env lister (CI matrix)
+        run: python3 tests/pio_envs_test.py
 
       - name: Touch gesture recognizer
         run: |
