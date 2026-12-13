@@ -58,10 +58,20 @@ def configure_accounts(labels):
             "act": "idle", "ok": False, "st": True,
         }
 
+def _wire(account):
+    """Copy for the wire. A negative reset ("no window running", used daemon-side)
+    goes out as 0, the firmware's "--" sentinel; it ignores negative values and
+    would keep counting down from the last positive one."""
+    out = dict(account)
+    for k in ("sr", "wr"):
+        if isinstance(out.get(k), (int, float)) and out[k] < 0:
+            out[k] = 0
+    return out
+
 def _payload():
-    body = dict(_shared_state["data"])
+    body = _wire(_shared_state["data"])
     if _shared_state["a2"] is not None:
-        body["a2"] = dict(_shared_state["a2"])
+        body["a2"] = _wire(_shared_state["a2"])
     return body
 
 @app.route('/api/status', methods=['GET'])

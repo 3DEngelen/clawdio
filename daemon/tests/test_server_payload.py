@@ -86,3 +86,12 @@ def test_removing_second_account_drops_a2():
 def test_more_than_two_accounts_are_capped():
     server.configure_accounts(["A", "B", "C"])
     assert status()["a2"]["lbl"] == "B"
+
+
+def test_negative_reset_minutes_go_out_as_zero_for_both_accounts():
+    server.configure_accounts(["Pessoal", "Trabalho"])
+    server.update_state({"sr": -1, "wr": -1})
+    server.update_state({"sr": -1, "wr": 90}, account=2)
+    body = status()
+    assert (body["sr"], body["wr"]) == (0, 0)
+    assert (body["a2"]["sr"], body["a2"]["wr"]) == (0, 90)

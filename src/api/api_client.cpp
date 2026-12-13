@@ -96,12 +96,14 @@ static void _read_account(uint8_t index, JsonObjectConst o) {
         a.session_pct = n;
     }
     if (o["sr"].is<uint32_t>()) a.session_reset_min = o["sr"].as<uint32_t>();
+    else if (o["sr"].is<int32_t>()) a.session_reset_min = 0;  // negative = no window: show "--"
     if (o["w"].is<uint8_t>()) {
         uint8_t n = o["w"].as<uint8_t>();
         if (shown && a.weekly_pct >= 20 && n < 10) g_app_data.weekly_reset = true;
         a.weekly_pct = n;
     }
     if (o["wr"].is<uint32_t>()) a.weekly_reset_min = o["wr"].as<uint32_t>();
+    else if (o["wr"].is<int32_t>()) a.weekly_reset_min = 0;  // negative = no window: show "--"
     if (o["ok"].is<bool>()) a.valid = o["ok"].as<bool>();
     if (o["st"].is<bool>()) a.stale = o["st"].as<bool>();
 
