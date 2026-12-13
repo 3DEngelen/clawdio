@@ -81,6 +81,49 @@ int main() {
       CHECK(g.update(false, 190, 120, TWO) == TOUCH_SWAP);
       CHECK(g.update(false, 190, 120, TWO) == TOUCH_NONE); }
 
+    // Bus glitches (failed I2C reads) are not finger-up: a few in a row are
+    // ridden out so a swipe mid-glitch still completes with its full travel.
+    { TouchGesture g(CFG);
+      CHECK(g.update(true, 250, 120, TWO) == TOUCH_NONE);
+      CHECK(g.bus_error(TWO) == TOUCH_NONE);
+      CHECK(g.bus_error(TWO) == TOUCH_NONE);
+      CHECK(g.update(true, 190, 120, TWO) == TOUCH_NONE);
+      CHECK(g.update(false, 190, 120, TWO) == TOUCH_SWAP); }
+    // A header tap interrupted by a glitch does not release early.
+    { TouchGesture g(CFG);
+      CHECK(g.update(true, 100, 20, TWO) == TOUCH_NONE);
+      CHECK(g.bus_error(TWO) == TOUCH_NONE);
+      CHECK(g.update(true, 100, 20, TWO) == TOUCH_NONE);
+      CHECK(g.update(false, 0, 0, TWO) == TOUCH_SWAP); }
+    // Glitch mid-swipe must not end the touch with small dx: no swap yet.
+    { TouchGesture g(CFG);
+      g.update(true, 250, 120, TWO);
+      g.update(true, 245, 120, TWO);
+      CHECK(g.bus_error(TWO) == TOUCH_NONE);
+      g.update(true, 190, 120, TWO);
+      CHECK(g.update(false, 0, 0, TWO) == TOUCH_SWAP); }
+    // Failures count only when consecutive: a good read resets the streak.
+    { TouchGesture g(CFG);
+      g.update(true, 250, 120, TWO);
+      for (int i = 0; i < 3; i++) { CHECK(g.bus_error(TWO) == TOUCH_NONE); g.update(true, 250, 120, TWO); }
+      CHECK(g.update(false, 0, 0, TWO) == TOUCH_NONE); }
+    // A persistent failure ends the touch (finger lifted / bus dead), judged
+    // on the last good sample.
+    { TouchGesture g(CFG);
+      g.update(true, 250, 120, TWO);
+      g.update(true, 190, 120, TWO);
+      touch_action_t a = TOUCH_NONE;
+      for (int i = 0; i < TouchGesture::MAX_BUS_ERRORS + 1; i++) {
+          touch_action_t r = g.bus_error(TWO);
+          if (r != TOUCH_NONE) a = r;
+      }
+      CHECK(a == TOUCH_SWAP);
+      CHECK(g.bus_error(TWO) == TOUCH_NONE); }
+    // Errors with no touch in progress are ignored, and never wake the device.
+    { TouchGesture g(CFG);
+      for (int i = 0; i < 10; i++) CHECK(g.bus_error(ASLEEP) == TOUCH_NONE);
+      CHECK(g.update(true, 5, 5, ASLEEP) == TOUCH_WAKE); }
+
     if (failures == 0) std::puts("touch_gesture: all tests passed");
     return failures ? 1 : 0;
 }

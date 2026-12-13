@@ -47,8 +47,10 @@ namespace Panel {
     void set_backlight(uint8_t brightness);
 
     // Touch controller (Core2 only; defined by the M5GFX backend, never
-    // called when HAS_TOUCH is unset). Returns true while a finger is down
-    // and sets its position in screen pixels. Display task only.
-    bool touch_read(int16_t &x, int16_t &y);
+    // called when HAS_TOUCH is unset). TOUCH_DOWN: a finger is down, position
+    // set in screen pixels. TOUCH_UP: no finger. TOUCH_READ_ERROR: the
+    // controller could not be read, which says nothing about the finger.
+    typedef enum { TOUCH_UP = 0, TOUCH_DOWN, TOUCH_READ_ERROR } touch_read_t;
+    touch_read_t touch_read(int16_t &x, int16_t &y);
 
 } // namespace Panel

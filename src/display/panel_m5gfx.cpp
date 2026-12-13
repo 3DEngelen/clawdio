@@ -18,8 +18,9 @@
 //   AXP2101 (0x4A): ALDO2 = LCD power/reset, BLDO1 = backlight
 // Any other ID (e.g. a wedged PMIC returning 0x0C) gets no writes at all.
 //
-// All calls must come from the single display task (init runs earlier, in
-// setup()).
+// Draw calls must come from the single display task (init runs earlier, in
+// setup()). In the explicit config the PMIC and touch I2C access is serialised
+// by a bus lock, so backlight changes are safe from other tasks too.
 // =============================================================
 
 #ifndef CORE2_EXPLICIT_PANEL
@@ -29,8 +30,26 @@
 #if CORE2_EXPLICIT_PANEL
 #include "lgfx/v1/panel/Panel_ILI9342.hpp"
 #include <Wire.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 namespace {
+
+// Wire is shared by the PMIC (backlight, init) and the touch controller, and
+// is not safe across tasks. Every transaction holds this lock. Recursive so a
+// read-modify-write sequence can hold it across its own pmic_read/pmic_write.
+SemaphoreHandle_t i2c_mutex() {
+    static SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
+    return m;
+}
+
+struct I2cLock {
+    SemaphoreHandle_t m;
+    I2cLock() : m(i2c_mutex()) { xSemaphoreTakeRecursive(m, portMAX_DELAY); }
+    ~I2cLock() { xSemaphoreGiveRecursive(m); }
+    I2cLock(const I2cLock &) = delete;
+    I2cLock &operator=(const I2cLock &) = delete;
+};
 
 constexpr uint8_t PMIC_ADDR = 0x34;
 constexpr uint8_t PMIC_ID_AXP192  = 0x03;
@@ -93,6 +112,7 @@ public:
 LGFX_Core2 display;
 
 uint8_t pmic_read(uint8_t reg) {
+    I2cLock lock;
     Wire.beginTransmission(PMIC_ADDR);
     Wire.write(reg);
     Wire.endTransmission(false);
@@ -101,6 +121,7 @@ uint8_t pmic_read(uint8_t reg) {
 }
 
 void pmic_write(uint8_t reg, uint8_t val) {
+    I2cLock lock;
     Wire.beginTransmission(PMIC_ADDR);
     Wire.write(reg);
     Wire.write(val);
@@ -139,6 +160,7 @@ void Panel::init() {
 // The backlight rail voltage sets the level (about 2.5 V dim .. 3.3 V full);
 // 0 switches the rail off. Same mapping as M5GFX's Core2 light classes.
 void Panel::set_backlight(uint8_t brightness) {
+    I2cLock lock;  // read-modify-write of the PMIC rail registers
     if (pmic_id == PMIC_ID_AXP192) {
         uint8_t out = pmic_read(AXP192_POWER_OUT);
         if (brightness == 0) {
@@ -161,18 +183,19 @@ void Panel::set_backlight(uint8_t brightness) {
 // FT6336 on the shared I2C bus (0x38). Read raw over Wire, on the same bus the
 // PMIC uses, instead of a second M5GFX I2C driver on the same pins.
 // Registers: 0x02 = touch count, 0x03..0x06 = first point (x/y high nibble, low byte).
-bool Panel::touch_read(int16_t &x, int16_t &y) {
+Panel::touch_read_t Panel::touch_read(int16_t &x, int16_t &y) {
     constexpr uint8_t FT6336_ADDR = 0x38;
+    I2cLock lock;
     Wire.beginTransmission(FT6336_ADDR);
     Wire.write((uint8_t)0x02);
-    if (Wire.endTransmission(false) != 0) return false;
-    if (Wire.requestFrom((int)FT6336_ADDR, 5) != 5) return false;
+    if (Wire.endTransmission(false) != 0) return TOUCH_READ_ERROR;
+    if (Wire.requestFrom((int)FT6336_ADDR, 5) != 5) return TOUCH_READ_ERROR;
     uint8_t n = Wire.read() & 0x0F;
     uint8_t xh = Wire.read(), xl = Wire.read(), yh = Wire.read(), yl = Wire.read();
-    if (n == 0 || n > 2) return false;
+    if (n == 0 || n > 2) return TOUCH_UP;
     x = (int16_t)(((xh & 0x0F) << 8) | xl);
     y = (int16_t)(((yh & 0x0F) << 8) | yl);
-    return true;
+    return TOUCH_DOWN;
 }
 
 #else  // M5GFX autodetect
@@ -201,12 +224,12 @@ void Panel::init() {
 void Panel::set_backlight(uint8_t brightness) { display.setBrightness(brightness); }
 
 // M5GFX autodetect configures the Core2's FT6336 together with the panel.
-bool Panel::touch_read(int16_t &x, int16_t &y) {
+Panel::touch_read_t Panel::touch_read(int16_t &x, int16_t &y) {
     lgfx::touch_point_t tp;
-    if (display.getTouch(&tp) == 0) return false;
+    if (display.getTouch(&tp) == 0) return TOUCH_UP;
     x = tp.x;
     y = tp.y;
-    return true;
+    return TOUCH_DOWN;
 }
 
 #endif  // CORE2_EXPLICIT_PANEL

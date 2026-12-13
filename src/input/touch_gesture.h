@@ -46,7 +46,21 @@ class TouchGesture {
 public:
     explicit TouchGesture(const touch_config_t &cfg) : _cfg(cfg) {}
 
+    // Consecutive failed reads ridden out before the touch counts as released.
+    // ~30 Hz polling, so 3 misses is about 100 ms.
+    static constexpr uint8_t MAX_BUS_ERRORS = 3;
+
+    // The touch controller could not be read (I2C error): that says nothing
+    // about the finger. Hold the touch as it was for a few polls; if the bus
+    // stays dead, release it, judged on the last good sample.
+    touch_action_t bus_error(const touch_context_t &ctx) {
+        if (!_active) return TOUCH_NONE;
+        if (_bus_errors < MAX_BUS_ERRORS) { _bus_errors++; return TOUCH_NONE; }
+        return update(false, _x, _y, ctx);
+    }
+
     touch_action_t update(bool down, int16_t x, int16_t y, const touch_context_t &ctx) {
+        _bus_errors = 0;
         if (down) {
             if (!_active) {
                 _active = true;
@@ -78,5 +92,6 @@ private:
     touch_config_t _cfg;
     bool    _active = false;
     bool    _consumed = false;
+    uint8_t _bus_errors = 0;
     int16_t _x0 = 0, _y0 = 0, _x = 0, _y = 0;
 };

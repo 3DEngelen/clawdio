@@ -13,7 +13,7 @@ static TouchGesture _gesture({ TOUCH_SWIPE_MIN_PX, TOUCH_TAP_MAX_PX, HEADER_STRI
 
 void TouchInput::poll() {
     int16_t x = 0, y = 0;
-    const bool down = Panel::touch_read(x, y);
+    const Panel::touch_read_t r = Panel::touch_read(x, y);
 
     const app_state_t st = StateMachine::get_state();
     const touch_context_t ctx = {
@@ -25,7 +25,13 @@ void TouchInput::poll() {
         st == STATE_LOGIN_REQUIRED,
     };
 
-    switch (_gesture.update(down, x, y, ctx)) {
+    // A failed read is not a finger-up: the gesture holds the touch through a
+    // short bus glitch instead of ending it with a partial swipe.
+    const touch_action_t action = (r == Panel::TOUCH_READ_ERROR)
+        ? _gesture.bus_error(ctx)
+        : _gesture.update(r == Panel::TOUCH_DOWN, x, y, ctx);
+
+    switch (action) {
         case TOUCH_WAKE:
             LOG_DISP("Touch: wake");
             StateMachine::request_wake();
