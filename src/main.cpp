@@ -34,7 +34,7 @@ void setup() {
     DBG_INIT(115200);
     LOG_MAIN("=== Claude Code Companion ===");
     LOG_MAIN("Firmware v1.0.0");
-    LOG_MAIN("ESP32 Super Mini + GC9A01 240x240");
+    LOG_MAIN("Board: %s", BOARD_NAME);
     LOG_MAIN("Free heap: %d bytes", ESP.getFreeHeap());
     
     // 2. Initialize display engine (includes GC9A01 init)

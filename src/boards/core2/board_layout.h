@@ -8,6 +8,9 @@
 // Starting values; ticket "Core2 layout tuned on device" refines them.
 // =============================================================
 
+// --- Identity (boot log banner) ---
+#define BOARD_NAME "M5Stack Core2 v1.3 + ILI9342C 320x240"
+
 // --- Display ---
 #define SCREEN_WIDTH       320
 #define SCREEN_HEIGHT      240

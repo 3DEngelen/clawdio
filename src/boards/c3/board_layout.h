@@ -4,6 +4,9 @@
 // C3 board layout — ESP32-C3 + GC9A01 240x240 round display
 // =============================================================
 
+// --- Identity (boot log banner) ---
+#define BOARD_NAME "ESP32-C3 Super Mini + GC9A01 240x240"
+
 // --- Display ---
 #define SCREEN_WIDTH       240
 #define SCREEN_HEIGHT      240
