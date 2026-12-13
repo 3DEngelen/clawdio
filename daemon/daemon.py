@@ -9,6 +9,7 @@ from collector import ConnectionWait
 from usage_sources import UsageSourceSelector
 from polling import PollPolicy
 import server
+import status_payload
 import discovery
 from jsonl_watcher import JsonlWatcher
 from usage_estimator import UsageEstimator
@@ -35,9 +36,11 @@ class AccountPoller:
     touches the other."""
 
     def __init__(self, account, index, poll_interval, watcher,
-                 token_fn=None, collector_factory=None, clock=time.time, poll_config=None):
+                 token_fn=None, collector_factory=None, clock=time.time, poll_config=None,
+                 payload=None):
         self.account = account
-        self.slot = index + 1  # server.update_state(account=...)
+        self.slot = index + 1  # which Account of the Status payload this feeds
+        self.payload = payload or status_payload.default
         self.clock = clock
         self.policy = PollPolicy(poll_config) if poll_config else PollPolicy()
         if poll_interval and not poll_config:
@@ -65,25 +68,19 @@ class AccountPoller:
     def health(self):
         return self.usage_sources.health
 
-    def _health_fields(self):
-        """`hs` for the wire, empty until the first fetch has run."""
-        hs = self.health.hs
-        return {"hs": hs} if hs else {}
+    def _record_poll(self, now):
+        """The next poll interval and, once a fetch has run, the Source health."""
+        self.payload.record_poll(self.slot, self._poll_interval_now(now), self.health.hs or None)
 
-    def _publish(self, payload):
-        server.update_state(payload, account=self.slot)
-
-    def _apply_estimate(self, payload):
-        """Merges a best-effort jsonl-derived estimate into `payload` in
-        place, if (and only if) a usable calibration exists for at least
-        one of session/weekly. Never fabricates a value -- see
-        UsageEstimator.estimate()."""
+    def _record_estimate(self):
+        """Records a best-effort jsonl-derived estimate, if (and only if) a usable
+        calibration exists for at least one of session/weekly. Never fabricates a
+        value -- see UsageEstimator.estimate()."""
         estimate = self.usage_estimator.estimate()
         if estimate:
-            payload.update(estimate)
-            payload["src"] = "jsonl_estimate"
+            self.payload.record_estimate(self.slot, session=estimate.get("s"),
+                                         weekly=estimate.get("w"))
             logging.info(f"{self._tag}Using JSONL-derived usage estimate (no valid API token): {estimate}")
-        return payload
 
     def _last_prompt_at(self):
         return getattr(self.watcher, "last_prompt_at", 0) or 0
@@ -110,10 +107,9 @@ class AccountPoller:
             # tick spinning, short enough to notice a fresh `claude login`).
             now = self.clock()
             self.policy.hold(now, 60)
-            payload = {"ok": False, "st": False, "err": "no_token",
-                       "pi": self._poll_interval_now(now), **self._health_fields()}
-            self._apply_estimate(payload)
-            self._publish(payload)
+            self.payload.record_failure(self.slot, status_payload.NO_TOKEN)
+            self._record_estimate()
+            self._record_poll(now)
             return False
 
         collector = self.collector_factory(token)
@@ -126,35 +122,33 @@ class AccountPoller:
 
         if data:
             # We got data! Even if there's an error, pass the token percentages down
-            payload = data.copy()
-            payload["ok"] = True
-            payload["st"] = False
+            values = dict(session=data.get("s"), session_reset=data.get("sr"),
+                          weekly=data.get("w"), weekly_reset=data.get("wr"))
+            error = data.get("error")
 
-            if data.get("error") == "rate_limit":
+            if error == "rate_limit":
                 delay = self.policy.record_failure(now, max(wait_time or 0, data.get("wait") or 0))
                 logging.warning(f"{self._tag}API Rate limited. Backing off for {delay}s")
-                payload["err"] = "rate_limit"
-                if "s" not in payload:
-                    self._apply_estimate(payload)
-            elif data.get("error") == "token_expired":
+                self.payload.record_reading(self.slot, **values)
+                self.payload.record_failure(self.slot, status_payload.RATE_LIMIT)
+                if "s" not in data:
+                    self._record_estimate()
+            elif error == "token_expired":
                 # A 401 costs nothing, so wait only briefly for a re-login.
                 self.policy.hold(now, wait_time if wait_time > 0 else 60)
-                payload["ok"] = False
-                payload["err"] = "token_expired"
-                self._apply_estimate(payload)
+                self.payload.record_failure(self.slot, status_payload.TOKEN_EXPIRED)
+                self._record_estimate()
             else:
                 self.policy.record_success(now, data)
-                payload["err"] = None  # Clear any stuck error!
-                payload["src"] = self.health.source or "api"
+                self.payload.record_reading(self.slot, **values,
+                                            source=self.health.source or "api")
                 logging.info(f"{self._tag}API Updated: {data}")
                 # Clean, successful, non-erroring fetch -- this is exactly
                 # the "real" data point the estimator calibrates against.
                 self.usage_estimator.calibrate(data)
 
-            payload["pi"] = self._poll_interval_now(now)
-            payload.update(self._health_fields())
-            self._publish(payload)
-            self.last_valid_data = payload
+            self._record_poll(now)
+            self.last_valid_data = data
             return True
 
         if self.usage_sources.probe_skipped:
@@ -167,12 +161,11 @@ class AccountPoller:
             self.policy.hold(now, 60)
         else:
             self.policy.record_failure(now, wait_time)
-        pi = self._poll_interval_now(now)
         if self.last_valid_data:
-            self._publish({"st": True, "ok": True, "err": None, "pi": pi, **self._health_fields()})
+            self.payload.record_stale(self.slot)
         else:
-            self._publish({"ok": False, "st": False, "err": "api_error", "pi": pi,
-                           **self._health_fields()})
+            self.payload.record_failure(self.slot, status_payload.API_ERROR)
+        self._record_poll(now)
         return False
 
     def push_activity(self):
@@ -181,7 +174,7 @@ class AccountPoller:
             if self.last_logged_activity is not None:
                 logging.info(f"{self._tag}Local Activity Changed: {activity}")
             self.last_logged_activity = activity
-        self._publish({"act": activity, "det": self.watcher.get_detail()})
+        self.payload.set_activity(self.slot, activity, self.watcher.get_detail())
 
     def tick(self):
         self.push_activity()
@@ -204,7 +197,7 @@ def run_automatic(poll_interval, watcher, stop_event=None, accounts=None):
     instead of relying on a KeyboardInterrupt that a background thread never gets.
     """
     accounts = list(accounts or [Account()])[:MAX_ACCOUNTS]
-    server.configure_accounts(display_labels(accounts))
+    status_payload.default.configure_accounts(display_labels(accounts))
 
     pollers = [AccountPoller(accounts[0], 0, poll_interval, watcher)]
     extra_watchers = []

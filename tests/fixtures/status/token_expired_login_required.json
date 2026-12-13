@@ -2,7 +2,6 @@
   "act": "idle",
   "det": "",
   "err": "token_expired",
-  "error": "token_expired",
   "hs": "down",
   "lang": "en",
   "ok": false,
