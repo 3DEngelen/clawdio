@@ -76,7 +76,7 @@ The daemon reads the following environment variables (can also use a `.env` file
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `CLAWDIO_PORT` | `52943` | Port for the local HTTP server (`/api/status`) that the ESP32 polls. |
-| `CLAWDIO_POLL_INTERVAL` | `300` (seconds) | Interval between Anthropic API queries to refresh real token usage. |
+| `CLAWDIO_POLL_INTERVAL` | `300` (seconds) | Poll interval while a 5h window is running. Idle accounts poll every ~13 min, a prompt speeds it up to 3 min, never within 2 min of the last poll. After a rate limit or failure the daemon waits 10, 20, then 30 min (honouring `retry-after`). The 1-token message probe only runs when it cannot start a 5h window; otherwise the data goes stale. Tunables: `daemon/polling.py`. |
 | `CLAWDIO_USAGE_SOURCE` | `auto` | `auto` reads the sessionless `/api/oauth/usage` endpoint and falls back to the 1-token message-header probe if it fails; `oauth` uses only the endpoint; `message` reproduces the old probe-only behaviour. The OAuth token is never refreshed. |
 
 ---
