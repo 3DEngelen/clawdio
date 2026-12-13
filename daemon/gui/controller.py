@@ -151,11 +151,11 @@ class DaemonController(QObject):
         status_payload.default.clear_mode_override()
 
     def set_language(self, code):
-        """Pushes the GUI's language choice into the shared state so it rides
-        along on the next /api/status response the ESP32 polls - the firmware
-        reads this "lang" field to pick which of its own PT/EN string pairs to
-        show on the physical display. Purely a relay: the GUI's own on-screen
-        text is already handled by gui.i18n independently of this call."""
+        """Sets the Device language in the Status payload (None = "use the Device's
+        own setting": left out, so the Setup portal's choice survives). This is
+        the Device language only; the GUI's own on-screen language is handled by
+        gui.i18n and must never be passed here. The firmware applies `lang` only
+        when present, so un-setting it takes effect after the Device restarts."""
         if code not in i18n.SUPPORTED_LANGUAGES:
             code = None  # "use the Device's own setting": left out of the payload
         status_payload.default.set_language(code)
