@@ -100,7 +100,7 @@ def source_status_lines(state):
         accounts = [(state.get("lbl") or "1", state), (state["a2"].get("lbl") or "2", state["a2"])]
     for label, acc in accounts:
         hs, src = acc.get("hs"), acc.get("src")
-        if hs not in _HEALTH_NAMES and not src:
+        if hs not in _HEALTH_NAMES:
             continue
         health = _HEALTH_NAMES.get(hs, "unknown")
         style = _HEALTH_STYLE.get(hs, "dim")
