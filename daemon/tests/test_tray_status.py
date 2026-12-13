@@ -173,3 +173,9 @@ def test_tooltip_with_login_needed_fits_limit():
     for lang in ("en", "pt", "nl"):
         i18n.registry.set_language(lang)
         assert len(status.tooltip(state, connected=True)) <= status.TOOLTIP_MAX_CHARS
+
+
+def test_tooltip_keeps_health_when_account_is_not_login_problem():
+    state = {"lbl": "A", "ok": True, "hs": "ok",
+             "a2": {"lbl": "B", "ok": False, "err": "api_error", "hs": "down"}}
+    assert "B: down" in status.tooltip(state, connected=True).split("\n")[2]

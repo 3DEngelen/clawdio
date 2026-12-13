@@ -996,6 +996,7 @@ class SettingsPage(QWidget):
         spec = ";".join(parts)
         gui_settings.set_accounts_spec(spec)
         self.controller.set_accounts(spec)
+        self._last_state = {}  # old payloads do not describe the new accounts
         self._render_login_states()
 
     def _on_poll_changed(self, value):

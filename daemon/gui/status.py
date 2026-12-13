@@ -68,7 +68,7 @@ def account_login_line(acc, config_dir):
 
 def _account_status(acc):
     state = login_state(acc)
-    return health_text(acc.get("hs")) if state == "ok" else login_text(state)
+    return login_text(state) if needs_login(state) else health_text(acc.get("hs"))
 
 
 def accounts_text(state):
