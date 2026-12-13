@@ -5,7 +5,7 @@ The daemon is the piece of software that connects Claude Code (running on your P
 In short, the daemon does three things:
 
 * **Collects** — watches the local Claude Code activity JSONL file (`jsonl_watcher.py`) and, optionally, queries the Anthropic API (`collector.py`) to get real session/weekly token usage.
-* **Serves** — exposes that state over HTTP (`server.py`) at `/api/status`, in the lightweight JSON format the ESP32 firmware expects.
+* **Serves** — keeps that state in one place (`status_payload.py`) and exposes it over HTTP (`server.py`) at `/api/status`, in the lightweight JSON format the ESP32 firmware expects.
 * **Announces itself** — responds to a UDP discovery broadcast (`discovery.py`) so the ESP32 can find the daemon's IP on the local network automatically, with no manual configuration.
 
 ---

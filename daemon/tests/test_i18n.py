@@ -1,5 +1,3 @@
-import copy
-
 import pytest
 
 import server
@@ -104,19 +102,12 @@ def test_existing_saved_portuguese_preference_is_kept(fake_settings):
     assert settings.get_language() == "pt"
 
 
-@pytest.fixture
-def fresh_state():
-    snapshot = copy.deepcopy(server._shared_state["data"])
-    yield
-    server._shared_state["data"] = snapshot
-
-
-def test_server_defaults_to_english(fresh_state):
+def test_server_defaults_to_english():
     assert server.app.test_client().get("/api/status").get_json()["lang"] == "en"
 
 
 @pytest.mark.parametrize("code", LANGUAGES)
-def test_server_sends_the_configured_language(fresh_state, code):
+def test_server_sends_the_configured_language(code):
     from gui.controller import DaemonController as Controller
     Controller.set_language(None, code)
     assert server.app.test_client().get("/api/status").get_json()["lang"] == code
