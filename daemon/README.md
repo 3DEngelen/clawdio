@@ -77,6 +77,7 @@ The daemon reads the following environment variables (can also use a `.env` file
 | :--- | :--- | :--- |
 | `CLAWDIO_PORT` | `52943` | Port for the local HTTP server (`/api/status`) that the ESP32 polls. |
 | `CLAWDIO_POLL_INTERVAL` | `300` (seconds) | Interval between Anthropic API queries to refresh real token usage. |
+| `CLAWDIO_USAGE_SOURCE` | `auto` | `auto` reads the sessionless `/api/oauth/usage` endpoint and falls back to the 1-token message-header probe if it fails; `oauth` uses only the endpoint; `message` reproduces the old probe-only behaviour. The OAuth token is never refreshed. |
 
 ---
 

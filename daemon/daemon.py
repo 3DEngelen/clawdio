@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 import os
 
 from credentials import get_claude_token
-from collector import ClaudeCollector
+from usage_sources import UsageSourceSelector
 import server
 import discovery
 from jsonl_watcher import JsonlWatcher
@@ -33,13 +33,15 @@ class AccountPoller:
     touches the other."""
 
     def __init__(self, account, index, poll_interval, watcher,
-                 token_fn=None, collector_factory=ClaudeCollector):
+                 token_fn=None, collector_factory=None):
         self.account = account
         self.slot = index + 1  # server.update_state(account=...)
         self.poll_interval = poll_interval
         self.watcher = watcher
         self.token_fn = token_fn or (lambda: get_claude_token(account.config_dir))
-        self.collector_factory = collector_factory
+        # Source state (primary health, fallback skip window) is per account.
+        self.usage_sources = UsageSourceSelector()
+        self.collector_factory = collector_factory or self.usage_sources.make
         self.last_api_fetch_time = 0
         self.last_valid_data = None
         self.rate_limit_backoff = 0
