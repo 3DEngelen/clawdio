@@ -88,3 +88,22 @@ def test_accounts_line_single_account():
 def test_tooltip_translated():
     i18n.registry.set_language("nl")
     assert "verbonden" in status.tooltip({"hs": "ok"}, connected=True).split("\n")[0].lower()
+
+
+def test_overall_health_is_worst_of_both_accounts():
+    state = {"hs": "ok", "a2": {"lbl": "Work", "hs": "down"}}
+    assert status.overall_health(state) == "down"
+    assert status.overall_health({"hs": "deg", "a2": {"hs": "ok"}}) == "deg"
+    assert status.overall_health({"hs": "ok", "a2": {"hs": "ok"}}) == "ok"
+    assert status.overall_health({"hs": "ok", "a2": {"lbl": "W"}}) is None
+    assert status.overall_health({"hs": "ok"}) == "ok"
+
+
+def test_tooltip_fits_windows_limit():
+    state = {"src": "msg", "hs": "deg", "err": "HTTP 429 rate limited by server",
+             "lbl": "Personal", "a2": {"lbl": "Work", "hs": "down"}}
+    for lang in ("en", "pt", "nl"):
+        i18n.registry.set_language(lang)
+        text = status.tooltip(state, connected=True)
+        assert len(text) <= status.TOOLTIP_MAX_CHARS
+        assert len(text.split("\n")) == 3

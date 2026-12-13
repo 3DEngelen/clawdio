@@ -64,8 +64,9 @@ def _icon_with_dot(base, color_name):
 
 class TrayIcon(QSystemTrayIcon):
     def __init__(self, controller: DaemonController, main_window, app: QApplication, parent=None):
-        self._base_icon = _load_icon()
-        super().__init__(_icon_with_dot(self._base_icon, "grey"), parent)
+        base_icon = _load_icon()
+        super().__init__(_icon_with_dot(base_icon, "grey"), parent)
+        self._base_icon = base_icon
         self.controller = controller
         self.main_window = main_window
         self.app = app
@@ -126,7 +127,7 @@ class TrayIcon(QSystemTrayIcon):
 
     def _refresh_tooltip(self):
         self.setToolTip(gui_status.tooltip(self._last_state, self._connected))
-        dot = gui_status.dot_color(self._connected, self._last_state.get("hs"))
+        dot = gui_status.dot_color(self._connected, gui_status.overall_health(self._last_state))
         if dot != self._dot:
             self._dot = dot
             self.setIcon(_icon_with_dot(self._base_icon, dot))

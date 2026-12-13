@@ -37,8 +37,28 @@ def accounts_text(state):
     return i18n.tr("tray.accounts", list=", ".join(items))
 
 
+# Windows cuts tray tooltips at 127 characters.
+TOOLTIP_MAX_CHARS = 127
+
+
 def tooltip(state, connected):
-    return "\n".join((device_text(connected), source_text(state), accounts_text(state)))
+    lines = [device_text(connected), source_text(state), accounts_text(state)]
+    if len("\n".join(lines)) > TOOLTIP_MAX_CHARS:
+        # Drop the error detail first (the dashboard still shows it).
+        lines[1] = source_text({k: v for k, v in state.items() if k != "err"})
+    text = "\n".join(lines)
+    if len(text) > TOOLTIP_MAX_CHARS:
+        text = text[:TOOLTIP_MAX_CHARS - 1] + "\u2026"
+    return text
+
+
+def overall_health(state):
+    """Worst health across account 1 and, if present, account 2. None if unknown."""
+    values = [state.get("hs")] + ([state["a2"].get("hs")] if state.get("a2") else [])
+    for bad in ("down", "deg"):
+        if bad in values:
+            return bad
+    return "ok" if all(v == "ok" for v in values) else None
 
 
 def dot_color(connected, hs):
