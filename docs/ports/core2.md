@@ -69,34 +69,34 @@ If maintainers prefer a single PR, B and C can be combined, but keep the commits
 Each item has an expected result; paste results into the PR. Capture one serial log of the boot sequence as well.
 
 1. **Boot and WiFi**
-   - [ ] Boots with saved credentials and joins the network.
-   - [ ] First run opens the `ClawdIO-Setup` portal and accepts credentials.
-   - [ ] After failed retries, falls back to the portal.
+   - [x] Boots with saved credentials and joins the network. Joined from credentials saved through the portal (compiled-in SSID replaced by a placeholder), then rebooted.
+   - [x] First run opens the `ClawdIO-Setup` portal and accepts credentials.
+   - [x] After failed retries, falls back to the portal.
 2. **Daemon**
-   - [ ] Discovers the daemon over UDP and shows data.
-   - [ ] "PC Not Found" appears when no daemon is running.
-   - [ ] Reconnects after a daemon restart.
+   - [x] Discovers the daemon over UDP and shows data.
+   - [x] "PC Not Found" appears when no daemon is running.
+   - [x] Reconnects after a daemon restart.
 3. **Visuals**
-   - [ ] Every state's animation plays (no tearing, acceptable frame rate).
-   - [ ] Session arc, weekly bar and colours are right at each threshold.
-   - [ ] Reset timer and message line are correct.
+   - [x] Every state's animation plays (no tearing, acceptable frame rate).
+   - [x] Session arc, weekly bar and colours are right at each threshold.
+   - [x] Reset timer and message line are correct.
 4. **Behaviour**
-   - [ ] Focus mode.
-   - [ ] Sleep and dim.
+   - [x] Focus mode. Verified through the sleeping "Zzz" screen (centred mascot, no strip, clean edges).
+   - [x] Sleep and dim. Slept 5 min after going idle, backlight dimmed.
 5. **Power**
-   - [ ] Clean boot on USB power.
-   - [ ] Clean boot on battery.
+   - [x] Clean boot on USB power.
+   - [x] Clean boot on battery.
 6. **Accounts**
-   - [ ] One account configured: plain Hero + bottom bar layout, no header strip, dots or label, swipes ignored.
-   - [ ] Two accounts: header strip shows label and page dots; the mascot, gauges and timer follow the displayed account.
-   - [ ] The hidden-account dot pulses while the other account is working or at a limit.
-   - [ ] Account 2 with no data, stale or login-required shows that state for account 2 only; account 1 is unaffected.
-   - [ ] Device sleeps only when both accounts are idle and wakes on activity from either.
+   - [x] One account configured: plain Hero + bottom bar layout, no header strip, dots or label, swipes ignored.
+   - [x] Two accounts: header strip shows label and page dots; the mascot, gauges and timer follow the displayed account.
+   - [x] The hidden-account dot pulses while the other account is working or at a limit.
+   - [x] Account 2 with no data, stale or login-required shows that state for account 2 only; account 1 is unaffected.
+   - [x] Device sleeps only when both accounts are idle and wakes on activity from either. Woke within 10 s when only the hidden account became active. Not separately tested: active hidden account blocking the sleep.
 7. **Touch**
-   - [ ] Horizontal swipe (about 40 px or more) swaps the displayed account.
-   - [ ] Tap on the header strip swaps it; a tap elsewhere does not.
-   - [ ] Touch wakes the sleeping screen and does not also swap.
-   - [ ] Touch is ignored in focus mode and with one account.
+   - [x] Horizontal swipe (about 40 px or more) swaps the displayed account.
+   - [x] Tap on the header strip swaps it; a tap elsewhere does not.
+   - [x] Touch wakes the sleeping screen and does not also swap.
+   - [x] Touch is ignored in focus mode and with one account. One account ignores swipes and header taps (verified on device). Focus mode is covered by the unit tests; on device, a touch on the sleeping screen only wakes.
 
 For repeatable daemon testing, a mock daemon (about 40 lines of Python: HTTP `/api/status` on 52943, UDP responder on 52944) is described in the [emulator research](https://github.com/3DEngelen/clawdio/blob/research/emulator-testing/research/emulator-testing.md).
 
@@ -112,10 +112,10 @@ Decided in a grilling session after device testing (see the revision note in [#1
 
 ## Known risks
 
-- Nothing has been tested on hardware yet. The M5GFX behaviour is from docs and research.
+- Checklist run on a Core2 v1.3 test unit (2026-12-13), all items ticked. Not tested: the AXP192 board variant, active hidden account blocking sleep.
 - The classic ESP32 can't DMA from PSRAM or flash, so display buffers must live in internal RAM. Fallback if internal heap is too tight: move the back buffer to PSRAM at the cost of a memcpy.
 - Backlight fades are visibly stepped. Checked on the AXP2101 test unit (2026-12-12): M5GFX drives BLDO1 from 2.5 to 3.3 V in 0.1 V steps, so there are only **9 levels** plus off (255 = 3.3 V, `BL_BRIGHTNESS_DIM` 76 = 2.7 V, 1 to 10 = 2.5 V, 0 = rail off). Each level looks distinct and 76 is a clear dim; fades look somewhat steppy. An AXP192 board (DCDC3, 25 mV steps) should have about 32 levels.
-- Arcs are not anti-aliased. The 2-account strip layout (weekly block in the right column) is computed, not seen on the panel. Judge on the device.
+- Arcs are not anti-aliased; judged acceptable on the device (2026-12-13), as was the 2-account strip layout.
 - Every display call must come from a single task.
 
 ## Core2 power and display setup (found on the device)
