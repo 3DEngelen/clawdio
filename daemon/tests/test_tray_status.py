@@ -75,7 +75,7 @@ def test_source_text_unknown_health():
 
 
 def test_accounts_line_lists_both_accounts():
-    state = {"lbl": "Home", "hs": "ok", "a2": {"lbl": "Work", "hs": "down"}}
+    state = {"lbl": "Home", "ok": True, "hs": "ok", "a2": {"lbl": "Work", "ok": True, "hs": "down"}}
     line = status.tooltip(state, connected=True).split("\n")[2]
     assert "Home" in line and "Work" in line and "down" in line
 
@@ -107,3 +107,69 @@ def test_tooltip_fits_windows_limit():
         text = status.tooltip(state, connected=True)
         assert len(text) <= status.TOOLTIP_MAX_CHARS
         assert len(text.split("\n")) == 3
+
+
+# --- per-account login state ---
+
+@pytest.mark.parametrize("acc,expected", [
+    ({"ok": True, "st": False, "err": None, "hs": "ok"}, "ok"),
+    ({"ok": True, "st": False, "err": "rate_limit"}, "ok"),
+    ({"ok": False, "st": False, "err": "token_expired"}, "expired"),
+    ({"ok": False, "st": False, "err": "no_token"}, "no_token"),
+    ({"ok": True, "st": False, "err": "token_expired"}, "expired"),
+    ({"ok": True, "st": True}, "stale"),
+    ({"ok": False, "st": False, "err": "api_error"}, "stale"),
+    ({"ok": False}, "stale"),
+    ({}, "stale"),
+])
+def test_login_state(acc, expected):
+    assert status.login_state(acc) == expected
+
+
+def test_needs_login_only_for_expired_and_missing():
+    assert status.needs_login("expired") and status.needs_login("no_token")
+    assert not status.needs_login("ok") and not status.needs_login("stale")
+
+
+def test_tooltip_names_account_needing_login_other_unaffected():
+    state = {"lbl": "Personal", "ok": True, "hs": "ok",
+             "a2": {"lbl": "Work", "ok": False, "err": "token_expired", "hs": "down"}}
+    line = status.tooltip(state, connected=True).split("\n")[2]
+    assert "Personal: ok" in line
+    assert "Work: login needed" in line
+
+
+def test_tooltip_no_token_also_login_needed():
+    state = {"lbl": "A", "ok": False, "err": "no_token",
+             "a2": {"lbl": "B", "ok": True, "hs": "ok"}}
+    line = status.tooltip(state, connected=True).split("\n")[2]
+    assert "A: login needed" in line and "B: ok" in line
+
+
+def test_login_hint_names_config_folder():
+    assert "~/.claude" in status.login_hint(None)
+    hint = status.login_hint("~/.claude-work")
+    assert "claude login" in hint and "~/.claude-work" in hint and "CLAUDE_CONFIG_DIR" in hint
+
+
+def test_account_line_for_page():
+    acc = {"ok": False, "err": "token_expired"}
+    text = status.account_login_line(acc, "~/.claude-work")
+    assert "login needed" in text and "claude login" in text and "~/.claude-work" in text
+    assert status.account_login_line({"ok": True}, "~/.claude-work") == status.login_text("ok")
+
+
+def test_login_strings_translated():
+    for lang in ("pt", "nl"):
+        i18n.registry.set_language(lang)
+        assert status.login_text("expired") != "login needed"
+        assert "claude login" in status.login_hint("~/x")
+
+
+def test_tooltip_with_login_needed_fits_limit():
+    state = {"src": "msg", "hs": "deg", "err": "HTTP 429 rate limited by server",
+             "lbl": "Personal", "ok": False,
+             "a2": {"lbl": "Workwork", "ok": False, "err": "no_token"}}
+    for lang in ("en", "pt", "nl"):
+        i18n.registry.set_language(lang)
+        assert len(status.tooltip(state, connected=True)) <= status.TOOLTIP_MAX_CHARS
