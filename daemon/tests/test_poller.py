@@ -1,9 +1,8 @@
-import copy
-
 import pytest
 
 import daemon
 import server
+import status_payload
 from accounts import Account
 
 
@@ -26,17 +25,8 @@ class FakeWatcher:
         return self.det
 
 
-@pytest.fixture(autouse=True)
-def fresh_state():
-    snap = copy.deepcopy(server._shared_state["data"])
-    a2 = copy.deepcopy(server._shared_state.get("a2"))
-    yield
-    server._shared_state["data"] = snap
-    server._shared_state["a2"] = a2
-
-
 def status():
-    return server.app.test_client().get("/api/status").get_json()
+    return status_payload.default.snapshot()
 
 
 def poller(index, token, result, watcher=None):
