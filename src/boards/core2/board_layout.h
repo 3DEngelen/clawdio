@@ -119,12 +119,12 @@
 #define HERO_STRIP_WEEK_LABEL_Y    180
 #define HERO_STRIP_WEEK_LABEL_SCALE 1
 #define HERO_STRIP_WEEK_RESET_X    192   // own row under the bar, left aligned
-#define HERO_STRIP_WEEK_RESET_Y    202
+#define HERO_STRIP_WEEK_RESET_Y    207
 #define HERO_STRIP_WEEK_RESET_RIGHT 0
-#define HERO_STRIP_BAR_X           192
-#define HERO_STRIP_BAR_Y           191
-#define HERO_STRIP_BAR_W           120
-#define HERO_STRIP_BAR_H           8
+#define HERO_STRIP_BAR_X           190
+#define HERO_STRIP_BAR_Y           190
+#define HERO_STRIP_BAR_W           124
+#define HERO_STRIP_BAR_H           14
 #define HERO_STRIP_WEEK_CLEAR_X    188
 #define HERO_STRIP_WEEK_CLEAR_Y    178
 #define HERO_STRIP_WEEK_CLEAR_W    132
