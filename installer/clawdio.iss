@@ -41,13 +41,14 @@
 ;     GUI task used once both land, and adjust the comment (no code change
 ;     needed, Inno doesn't touch this key at all) if it differs.
 ;
-; App version is currently hardcoded below and must be bumped manually for
-; each release (kept in sync with any version string the GUI itself displays,
-; if it has one -- there is no single source of truth wired up yet).
+; App version: the release workflow passes it from the git tag (/DMyAppVersion=1.2.3).
 ; ---------------------------------------------------------------------------
 
 #define MyAppName "ClawdIO"
-#define MyAppVersion "0.1.0"
+; Default for local builds; the release workflow passes /DMyAppVersion=<tag without the v>.
+#ifndef MyAppVersion
+  #define MyAppVersion "0.1.0"
+#endif
 #define MyAppPublisher "Anthrive3D"
 #define MyAppExeName "ClawdIO.exe"
 #define MyAppURL "https://github.com/cegware/clawdio"

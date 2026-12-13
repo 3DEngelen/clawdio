@@ -61,7 +61,8 @@ jobs:
               exit 1
             }
           }
-          & $iscc "installer/clawdio.iss"
+          $version = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "0.0.0-dev" }
+          & $iscc "/DMyAppVersion=$version" "installer/clawdio.iss"
           if ($LASTEXITCODE -ne 0) {
             Write-Error "ISCC compilation failed with exit code $LASTEXITCODE"
             exit 1
