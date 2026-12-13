@@ -189,6 +189,14 @@ class UsageSourceSelector:
         self.clock = clock
         self.primary_cls, self.message_cls = primary_cls, message_cls
         self.health = SourceHealth(clock, tag)
+        # Soft primary failures (network, 5xx) are often transient: only after
+        # this many in a row does auto mode spend a billed message probe.
+        # Hard ones (403, 404, schema change) fall back at once.
+        self.soft_fallback_after = 3
+        self._soft_failures = 0
+        # True when the last fetch got nothing only because the window-safety
+        # gate skipped the message probe: nothing actually failed.
+        self.probe_skipped = False
         # Returns True when a billed message probe cannot start a 5h window.
         self.message_gate = lambda: True
 
@@ -225,9 +233,13 @@ class _Source:
 
     def fetch_usage(self):
         sel = self.sel
+        sel.probe_skipped = False
         if sel.mode == "message":
             data, wait, ran = sel.fetch_message(self.token)
-            sel._record("msg", data, None if ran else "network")
+            if ran:
+                sel._record("msg", data, None)
+            else:
+                sel.probe_skipped = True
             return data, wait
         primary = sel.primary_cls(self.token)
         data, wait = primary.fetch_usage()
@@ -237,7 +249,9 @@ class _Source:
                 and sel.health.last_failure_class != "schema_changed"):
             logging.warning(f"Usage endpoint schema changed; structure sample: "
                             f"{getattr(primary, 'schema_sample', None)}")
-        if data is not None or failure is None or sel.mode == "oauth":
+        sel._soft_failures = sel._soft_failures + 1 if failure == "soft" else 0
+        retry_primary = failure == "soft" and sel._soft_failures < sel.soft_fallback_after
+        if data is not None or failure is None or sel.mode == "oauth" or retry_primary:
             sel._record("oauth", data, primary_class)
             return data, wait
         logging.info("Falling back to message-header usage source.")

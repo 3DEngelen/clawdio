@@ -31,8 +31,8 @@ _shared_state = {
 }
 
 # Wire fields of the nested "a2" object. Everything else the poller knows
-# about account 2 (err, det, src, pi...) stays daemon-side.
-A2_FIELDS = ("lbl", "s", "sr", "w", "wr", "act", "ok", "st", "hs")
+# about account 2 (det, src...) stays daemon-side.
+A2_FIELDS = ("lbl", "s", "sr", "w", "wr", "act", "ok", "st", "hs", "err", "pi")
 MAX_LABEL_LEN = 8
 MAX_ACCOUNTS = 2
 

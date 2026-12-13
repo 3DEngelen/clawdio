@@ -59,7 +59,7 @@ def test_labels_truncated_to_eight_chars_on_the_wire():
 def test_a2_only_carries_its_own_fields():
     server.configure_accounts(["A", "B"])
     server.update_state({"ok": False, "err": "no_token", "det": "x", "src": "api"}, account=2)
-    assert set(status()["a2"]) <= {"lbl", "s", "sr", "w", "wr", "act", "ok", "st", "hs"}
+    assert set(status()["a2"]) <= {"lbl", "s", "sr", "w", "wr", "act", "ok", "st", "hs", "err", "pi"}
 
 
 def test_a2_failure_does_not_touch_account_one():
@@ -95,3 +95,12 @@ def test_negative_reset_minutes_go_out_as_zero_for_both_accounts():
     body = status()
     assert (body["sr"], body["wr"]) == (0, 0)
     assert (body["a2"]["sr"], body["a2"]["wr"]) == (0, 90)
+
+
+def test_a2_error_code_and_poll_interval_reach_the_wire():
+    server.configure_accounts(["A", "B"])
+    server.update_state({"ok": True, "st": False, "err": "rate_limit", "pi": 600}, account=2)
+    a2 = status()["a2"]
+    assert a2["err"] == "rate_limit" and a2["pi"] == 600
+    server.update_state({"err": None}, account=2)
+    assert "err" not in status()["a2"]

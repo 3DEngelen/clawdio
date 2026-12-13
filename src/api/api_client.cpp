@@ -112,7 +112,7 @@ static void _read_account(uint8_t index, JsonObjectConst o) {
         a.label[sizeof(a.label) - 1] = '\0';
     }
 
-    // Error code: account 1 sends "err". Account 2 has none, so a logged-out
+    // Error code, sent for both accounts. An older daemon sends none for account 2, so a logged-out
     // or missing account (not ok, not merely stale) reads as login required;
     // not ok but stale is just "no data yet".
     a.err[0] = '\0';
@@ -125,6 +125,8 @@ static void _read_account(uint8_t index, JsonObjectConst o) {
 
     // Usage-source health. Absent from old daemons: the slot keeps "" and
     // nothing about the display changes.
+    if (o["pi"].is<uint32_t>()) a.poll_sec = o["pi"].as<uint32_t>();
+
     if (o["hs"].is<const char*>()) {
         strncpy(a.hs, o["hs"].as<const char*>(), sizeof(a.hs) - 1);
         a.hs[sizeof(a.hs) - 1] = '\0';

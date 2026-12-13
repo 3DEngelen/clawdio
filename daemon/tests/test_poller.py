@@ -224,3 +224,17 @@ def test_backoff_makes_account_not_due_until_elapsed():
     p.fetch()
     assert not p.due(clock.t + 599)
     assert p.due(clock.t + 781)
+
+
+def test_skipped_message_probe_does_not_climb_the_backoff_ladder():
+    server.configure_accounts(["A"])
+    clock = Clock()
+    p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(),
+                             token_fn=lambda: "t", clock=clock)
+    p.usage_sources.mode = "message"
+    p.usage_sources.message_gate = lambda: False
+    for _ in range(3):
+        p.fetch()
+        clock.t = p.policy.backoff_until
+    assert p.policy.failures == 0
+    assert p.policy.backoff_until <= clock.t + 60

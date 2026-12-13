@@ -337,3 +337,34 @@ def test_poller_no_token_is_down():
     p.fetch()
     assert _status()["a2"]["hs"] == "down"
     assert p.usage_sources.health.last_failure_class == "token_expired"
+
+
+def test_single_soft_failure_does_not_fall_back_yet():
+    Primary.result, Primary.failure, Primary.failure_class = None, "soft", "network"
+    sel = selector()
+    assert sel.make("t").fetch_usage()[0] is None
+    assert Msg.calls == 0
+
+
+def test_repeated_soft_failures_fall_back_and_a_success_resets_the_count():
+    Primary.result, Primary.failure, Primary.failure_class = None, "soft", "network"
+    sel = selector()
+    for _ in range(sel.soft_fallback_after - 1):
+        sel.make("t").fetch_usage()
+    Primary.result, Primary.failure = {"s": 1, "w": 2, "sr": 3, "wr": 4}, None
+    sel.make("t").fetch_usage()                      # success: count restarts
+    Primary.result, Primary.failure = None, "soft"
+    for _ in range(sel.soft_fallback_after - 1):
+        sel.make("t").fetch_usage()
+    assert Msg.calls == 0
+    assert sel.make("t").fetch_usage()[0] == {"s": 5, "w": 6, "sr": 7, "wr": 8}
+
+
+def test_message_mode_skipped_probe_is_flagged_and_not_a_health_failure():
+    sel = selector("message")
+    sel.message_gate = lambda: False
+    assert sel.make("t").fetch_usage()[0] is None
+    assert sel.probe_skipped is True and sel.health.state is None
+    sel.message_gate = lambda: True
+    sel.make("t").fetch_usage()
+    assert sel.probe_skipped is False

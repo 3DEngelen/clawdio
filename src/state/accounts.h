@@ -27,6 +27,7 @@ typedef struct {
     activity_t activity;
     char       err[24];         // daemon error code ("rate_limit", "no_token"...)
     char       hs[5];           // 'hs': usage-source health "ok"|"deg"|"down" ("" = old daemon)
+    uint32_t   poll_sec;        // 'pi': seconds until the next poll (0 = unknown)
     char       label[ACCOUNT_LABEL_LEN + 1];
 } account_t;
 

@@ -151,7 +151,12 @@ class AccountPoller:
             self.last_valid_data = payload
             return True
 
-        self.policy.record_failure(now, wait_time)
+        if self.usage_sources.probe_skipped:
+            # The window-safety gate skipped the billed probe: nothing failed,
+            # so wait a moment instead of climbing the backoff ladder.
+            self.policy.hold(now, wait_time or 60)
+        else:
+            self.policy.record_failure(now, wait_time)
         pi = self._poll_interval_now(now)
         if self.last_valid_data:
             self._publish({"st": True, "ok": True, "pi": pi, **self._health_fields()})

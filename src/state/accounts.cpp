@@ -72,8 +72,7 @@ void Accounts::publish() {
     } else if (hn == HN_TOKEN_EXPIRED) {
         DisplayEngine::update_notification(I18n::tr(S_SRC_TOKEN));
     } else if (hn == HN_RATE_LIMITED) {
-        // 'pi' (seconds until the next poll) is only sent for account 1.
-        const uint32_t mins = (_displayed == 0) ? health_retry_minutes(t.poll_interval_sec) : 0;
+        const uint32_t mins = health_retry_minutes(_slots[_displayed].poll_sec);
         char buf[40];
         if (mins) snprintf(buf, sizeof(buf), I18n::tr(S_SRC_RATE), (unsigned)mins);
         else      snprintf(buf, sizeof(buf), "%s", I18n::tr(S_SRC_RATE_SOON));
