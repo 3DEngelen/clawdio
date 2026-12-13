@@ -1,6 +1,7 @@
 from flask import Flask, jsonify
 import threading
 import logging
+import time
 
 app = Flask(__name__)
 
@@ -74,8 +75,26 @@ def _payload():
         body["a2"] = _wire(_shared_state["a2"])
     return body
 
+# The device polls /api/status about every 5 s; no request for this long
+# means it is unplugged or off the network.
+DEVICE_CONNECTED_WINDOW_S = 30
+
+# time.monotonic() of the last /api/status request, None until the first one.
+_last_device_request = None
+
+def device_connected(now=None):
+    """True if the device requested /api/status within DEVICE_CONNECTED_WINDOW_S."""
+    last = _last_device_request
+    if last is None:
+        return False
+    if now is None:
+        now = time.monotonic()
+    return now - last <= DEVICE_CONNECTED_WINDOW_S
+
 @app.route('/api/status', methods=['GET'])
 def get_status():
+    global _last_device_request
+    _last_device_request = time.monotonic()
     with _shared_state["lock"]:
         # Return a copy of the current state
         return jsonify(_payload())

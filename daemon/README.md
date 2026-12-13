@@ -34,8 +34,7 @@ run_cli.bat
 or, manually:
 
 ```
-pip install -r requirements.txt
-python cli.py
+uv run python cli.py
 ```
 
 The CLI has the same three modes as ClawdIO Desktop (Automatic, Gallery, Custom), navigable from a terminal menu.
@@ -44,17 +43,11 @@ The CLI has the same three modes as ClawdIO Desktop (Automatic, Gallery, Custom)
 
 ## Development setup
 
-Inside the `daemon/` folder:
+Install [uv](https://docs.astral.sh/uv/). Inside the `daemon/` folder, `uv run` creates the environment and installs the dependencies on first use. Run either interface directly:
 
 ```
-pip install -r requirements.txt
-```
-
-Then run either interface directly:
-
-```
-python cli.py             # Terminal CLI (Rich)
-python gui/app_gui.py     # ClawdIO GUI (PyQt6)
+uv run python cli.py             # Terminal CLI (Rich)
+uv run python gui/app_gui.py     # ClawdIO GUI (PyQt6)
 ```
 
 ### Building the installer yourself
@@ -110,7 +103,7 @@ The daemon can serve up to two Claude accounts (for example personal and work) i
 
 With one account the JSON is the same as before (no `lbl`, no `a2`). A logged-out or failing second account shows `"ok": false` in `a2` only. Mock-daemon testing: serve the payload above from `/api/status` to exercise the `a2` case.
 
-Tests: `pip install pytest` then `python -m pytest tests` from this folder.
+Tests: `uv run pytest` from this folder.
 
 ---
 

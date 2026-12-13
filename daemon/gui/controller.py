@@ -119,6 +119,7 @@ class DaemonController(QObject):
     def _poll_state(self):
         try:
             state = server.get_state()
+            state["device_connected"] = server.device_connected()
         except Exception:
             return
         self.stateChanged.emit(state)

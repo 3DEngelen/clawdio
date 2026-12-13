@@ -40,6 +40,7 @@ from accounts import parse_accounts
 from gui import i18n
 from gui import settings as gui_settings
 from gui import paths as gui_paths
+from gui import status as gui_status
 from gui.controller import DaemonController, DISCOVERY_PORT
 
 # ----------------------------------------------------------------------
@@ -280,6 +281,7 @@ class DashboardPage(QWidget):
         self._last_src = None
         self._last_hs = None
         self._last_err = None
+        self._last_device_connected = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 24, 24, 24)
@@ -318,9 +320,12 @@ class DashboardPage(QWidget):
         self.detail_label.setWordWrap(True)
         self.source_label = QLabel("")
         self.source_label.setObjectName("detailLabel")
+        self.device_label = QLabel("")
+        self.device_label.setObjectName("detailLabel")
         info_col.addWidget(self.activity_label)
         info_col.addWidget(self.detail_label)
         info_col.addWidget(self.source_label)
+        info_col.addWidget(self.device_label)
         info_col.addSpacing(12)
 
         info_col.addWidget(self._gauge_block("dashboard.gauge.session", "session"))
@@ -387,17 +392,16 @@ class DashboardPage(QWidget):
         self._refresh_connection_info()
         self._render_activity()
         self._render_source()
+        self._render_device()
         self._render_mascot()
         self._render_gauges()
 
     def _render_source(self):
-        src = i18n.tr(f"dashboard.source.{self._last_src}") if self._last_src in (
-            "oauth", "msg", "jsonl_estimate") else (self._last_src or "-")
-        hs = self._last_hs
-        health = i18n.tr(f"dashboard.health.{hs}") if hs in ("ok", "deg", "down") else i18n.tr("dashboard.source.unknown")
-        if hs in ("deg", "down") and self._last_err:
-            health += f" ({self._last_err})"
-        self.source_label.setText(i18n.tr("dashboard.source", src=src, health=health))
+        self.source_label.setText(gui_status.source_text(
+            {"src": self._last_src, "hs": self._last_hs, "err": self._last_err}))
+
+    def _render_device(self):
+        self.device_label.setText(gui_status.device_text(self._last_device_connected))
 
     def _refresh_connection_info(self):
         self.conn_http_label.setText(
@@ -471,7 +475,9 @@ class DashboardPage(QWidget):
         self._last_src = state.get("src")
         self._last_hs = state.get("hs")
         self._last_err = state.get("err")
+        self._last_device_connected = bool(state.get("device_connected"))
         self._render_source()
+        self._render_device()
         self._last_session_reset = state.get("sr", 0)
         self._last_week_reset = state.get("wr", 0)
         self._render_gauges()
