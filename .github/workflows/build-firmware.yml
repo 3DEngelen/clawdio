@@ -70,6 +70,11 @@ jobs:
           g++ -std=c++17 -Wall -I src/display tests/usage_view_test.cpp -o usage_view_test
           ./usage_view_test
 
+      - name: Usage-source health view logic
+        run: |
+          g++ -std=c++17 -Wall -I src/display tests/health_view_test.cpp -o health_view_test
+          ./health_view_test
+
       - name: Language lookup, fallback and cycle logic
         run: |
           g++ -std=c++17 -Wall -I src/i18n tests/i18n_core_test.cpp -o i18n_core_test

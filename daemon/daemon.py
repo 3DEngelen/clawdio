@@ -44,7 +44,8 @@ class AccountPoller:
         self.watcher = watcher
         self.token_fn = token_fn or (lambda: get_claude_token(account.config_dir))
         # Source state (primary health, fallback skip window) is per account.
-        self.usage_sources = UsageSourceSelector()
+        self._tag = f"[{account.label}] " if index > 0 and account.label else ("[acct 2] " if index > 0 else "")
+        self.usage_sources = UsageSourceSelector(tag=self._tag)
         # Window safety: a billed message probe only when it cannot start a 5h window.
         self.usage_sources.message_gate = lambda: self.policy.message_allowed(
             self.clock(), self._last_prompt_at())
@@ -58,7 +59,15 @@ class AccountPoller:
         # so the UI has *something* better than a frozen/blank gauge while
         # still knowing to prompt for login.
         self.usage_estimator = UsageEstimator(account.projects_dir)
-        self._tag = f"[{account.label}] " if index > 0 and account.label else ("[acct 2] " if index > 0 else "")
+
+    @property
+    def health(self):
+        return self.usage_sources.health
+
+    def _health_fields(self):
+        """`hs` for the wire, empty until the first fetch has run."""
+        hs = self.health.hs
+        return {"hs": hs} if hs else {}
 
     def _publish(self, payload):
         server.update_state(payload, account=self.slot)
@@ -95,7 +104,8 @@ class AccountPoller:
         token = self.token_fn()
         if not token:
             logging.error(f"{self._tag}No token found. Please run 'claude login'.")
-            payload = {"ok": False, "st": False, "err": "no_token"}
+            self.health.failure("token_expired", down=True)
+            payload = {"ok": False, "st": False, "err": "no_token", **self._health_fields()}
             self._apply_estimate(payload)
             self._publish(payload)
             return False
@@ -129,13 +139,14 @@ class AccountPoller:
             else:
                 self.policy.record_success(now, data)
                 payload["err"] = None  # Clear any stuck error!
-                payload["src"] = "api"
+                payload["src"] = self.health.source or "api"
                 logging.info(f"{self._tag}API Updated: {data}")
                 # Clean, successful, non-erroring fetch -- this is exactly
                 # the "real" data point the estimator calibrates against.
                 self.usage_estimator.calibrate(data)
 
             payload["pi"] = self._poll_interval_now(now)
+            payload.update(self._health_fields())
             self._publish(payload)
             self.last_valid_data = payload
             return True
@@ -143,9 +154,10 @@ class AccountPoller:
         self.policy.record_failure(now, wait_time)
         pi = self._poll_interval_now(now)
         if self.last_valid_data:
-            self._publish({"st": True, "ok": True, "pi": pi})
+            self._publish({"st": True, "ok": True, "pi": pi, **self._health_fields()})
         else:
-            self._publish({"ok": False, "st": False, "err": "api_error", "pi": pi})
+            self._publish({"ok": False, "st": False, "err": "api_error", "pi": pi,
+                           **self._health_fields()})
         return False
 
     def push_activity(self):

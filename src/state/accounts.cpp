@@ -1,7 +1,9 @@
 #include "accounts.h"
 #include "../display/display_engine.h"
 #include "../i18n/i18n.h"
+#include "../display/health_view.h"
 
+#include <stdio.h>
 #include <string.h>
 
 // =============================================================
@@ -46,7 +48,8 @@ void Accounts::bind() {
     t.weekly_pct        = a.weekly_pct;
     t.weekly_reset_min  = a.weekly_reset_min;
     t.valid             = a.valid;
-    t.stale             = a.stale;
+    // A down source has no fresh reading: keep the last one, dimmed and "~"-marked.
+    t.stale             = a.stale || health_forces_stale(a.hs);
     g_app_data.activity = a.activity;
     strncpy(g_app_data.last_error, a.err, sizeof(g_app_data.last_error) - 1);
     g_app_data.last_error[sizeof(g_app_data.last_error) - 1] = '\0';
@@ -62,12 +65,27 @@ void Accounts::publish() {
     // never end up showing mismatched data.
     DisplayEngine::update_tokens(t);
 
+    const health_notice_t hn = health_notice(_slots[_displayed].hs, g_app_data.last_error);
+
     if (!t.valid && _is_login_error(g_app_data.last_error)) {
         DisplayEngine::update_notification(I18n::tr(S_LOGIN_0));
+    } else if (hn == HN_TOKEN_EXPIRED) {
+        DisplayEngine::update_notification(I18n::tr(S_SRC_TOKEN));
+    } else if (hn == HN_RATE_LIMITED) {
+        // 'pi' (seconds until the next poll) is only sent for account 1.
+        const uint32_t mins = (_displayed == 0) ? health_retry_minutes(t.poll_interval_sec) : 0;
+        char buf[40];
+        if (mins) snprintf(buf, sizeof(buf), I18n::tr(S_SRC_RATE), (unsigned)mins);
+        else      snprintf(buf, sizeof(buf), "%s", I18n::tr(S_SRC_RATE_SOON));
+        DisplayEngine::update_notification(buf);
+    } else if (hn == HN_DOWN) {
+        DisplayEngine::update_notification(I18n::tr(S_SRC_DOWN));
     } else if (!t.valid && !t.stale) {
         DisplayEngine::update_notification(I18n::tr(S_AUTH_FAILED));
     } else if (t.stale) {
         DisplayEngine::update_notification(I18n::tr(S_DATA_STALE));
+    } else if (hn == HN_DEGRADED) {
+        DisplayEngine::update_notification(I18n::tr(S_SRC_DEGRADED));  // small marker: fallback source
     } else {
         DisplayEngine::update_notification("");
     }

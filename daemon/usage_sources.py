@@ -14,12 +14,79 @@ import requests
 from collector import USER_AGENT, ClaudeCollector, clamp
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
-PRIMARY_RETRY_AFTER = 3600   # how long a broken primary is skipped
-TRANSIENT_LIMIT = 3          # consecutive soft failures before skipping it
+SAMPLE_LIMIT = 300           # max chars of the structure sample logged on schema change
+
+# Failure classes recorded in SourceHealth.last_failure_class.
+FAILURE_CLASSES = ("auth_403", "not_found", "schema_changed", "rate_limited",
+                   "network", "token_expired")
 
 
 class SchemaError(ValueError):
     pass
+
+
+def schema_sample(body, limit=SAMPLE_LIMIT):
+    """A redacted outline of a response: keys and value types, never values,
+    so a log line cannot leak tokens or account data."""
+    def outline(v, depth=0):
+        if isinstance(v, dict):
+            if depth >= 3:
+                return "dict"
+            return {str(k): outline(x, depth + 1) for k, x in list(v.items())[:12]}
+        if isinstance(v, list):
+            return [outline(v[0], depth + 1)] if v else []
+        return type(v).__name__
+    import json
+    try:
+        text = json.dumps(outline(body), sort_keys=True)
+    except (TypeError, ValueError):
+        text = type(body).__name__
+    return text[:limit]
+
+
+class SourceHealth:
+    """Per-account health of the usage source: ok / degraded / down."""
+
+    def __init__(self, clock=time.time, tag=""):
+        self.clock, self.tag = clock, tag
+        self.state = None            # None until the first fetch
+        self.source = None           # "oauth" | "msg" (the one that last delivered)
+        self.last_success = None
+        self.failures = 0            # consecutive failed fetches of the primary / of everything
+        self.last_failure_class = None
+
+    def _set(self, state):
+        if state != self.state:
+            cause = f" ({self.last_failure_class})" if self.last_failure_class and state != "ok" else ""
+            logging.info(f"{self.tag}Usage source health: {self.state or 'unknown'} -> {state}"
+                         f" [source={self.source or '-'}]{cause}")
+            self.state = state
+
+    def success(self, source, degraded):
+        self.source = source
+        self.last_success = self.clock()
+        if not degraded:
+            self.failures, self.last_failure_class = 0, None
+        self._set("degraded" if degraded else "ok")
+
+    def failure(self, failure_class, down):
+        self.failures += 1
+        self.last_failure_class = failure_class
+        if down:
+            self._set("down")
+
+    @property
+    def hs(self):
+        """Wire value for /api/status."""
+        return {"ok": "ok", "degraded": "deg", "down": "down"}.get(self.state)
+
+    def describe(self):
+        if self.state is None:
+            return "unknown"
+        text = f"{self.state}, source {self.source or '-'}"
+        if self.last_failure_class and self.state != "ok":
+            text += f", {self.last_failure_class}"
+        return text
 
 
 def _percent(window):
@@ -67,17 +134,22 @@ class OAuthUsageSource:
             "User-Agent": USER_AGENT,
         }
         self.last_failure = None  # "hard" (403/404/schema), "soft", or None
+        self.last_failure_class = None  # one of FAILURE_CLASSES, or None
+        self.schema_sample = None
 
     def __repr__(self):
         return "OAuthUsageSource(token=<redacted>)"
 
+    def _fail(self, kind, failure_class):
+        self.last_failure, self.last_failure_class = kind, failure_class
+
     def fetch_usage(self):
-        self.last_failure = None
+        self.last_failure = self.last_failure_class = self.schema_sample = None
         try:
             resp = requests.get(USAGE_URL, headers=self.headers, timeout=20)
         except Exception as e:
             logging.error(f"Usage endpoint request failed: {type(e).__name__}")
-            self.last_failure = "soft"
+            self._fail("soft", "network")
             return None, 10
         if resp.status_code == 401:
             logging.error("Token expired (401). Please run 'claude login'.")
@@ -92,73 +164,90 @@ class OAuthUsageSource:
             return {"error": "rate_limit", "wait": wait}, wait
         if resp.status_code in (403, 404):
             logging.warning(f"Usage endpoint unavailable (HTTP {resp.status_code}).")
-            self.last_failure = "hard"
+            self._fail("hard", "auth_403" if resp.status_code == 403 else "not_found")
             return None, 60
         if resp.status_code >= 400:
             logging.warning(f"Usage endpoint HTTP {resp.status_code}.")
-            self.last_failure = "soft"
+            self._fail("soft", "network")
             return None, 60
+        body = None
         try:
-            return parse_oauth_usage(resp.json()), 0
+            body = resp.json()
+            return parse_oauth_usage(body), 0
         except (SchemaError, ValueError) as e:
             logging.warning(f"Usage endpoint schema not understood: {e}")
-            self.last_failure = "hard"
+            self.schema_sample = schema_sample(body)
+            self._fail("hard", "schema_changed")
             return None, 60
+
+
+def _error_class(data):
+    """Failure class of an error-carrying reading, or None for a clean one."""
+    err = (data or {}).get("error")
+    return {"token_expired": "token_expired", "rate_limit": "rate_limited"}.get(err)
 
 
 class UsageSourceSelector:
     """Per-account source state. `make(token)` is a collector factory."""
 
     def __init__(self, mode=None, clock=time.time,
-                 primary_cls=OAuthUsageSource, message_cls=ClaudeCollector):
+                 primary_cls=OAuthUsageSource, message_cls=ClaudeCollector, tag=""):
         mode = (mode or os.environ.get("CLAWDIO_USAGE_SOURCE", "auto")).strip().lower()
         self.mode = mode if mode in ("auto", "oauth", "message") else "auto"
         self.clock = clock
         self.primary_cls, self.message_cls = primary_cls, message_cls
-        self.primary_skip_until = 0
-        self.soft_failures = 0
+        self.health = SourceHealth(clock, tag)
         # Returns True when a billed message probe cannot start a 5h window.
         self.message_gate = lambda: True
 
     def fetch_message(self, token):
+        """(data, wait, ran): `ran` is False when the window-safety gate skipped the probe."""
         if not self.message_gate():
             logging.info("Skipping message probe: it could start a 5h window.")
-            return None, 60
-        return self.message_cls(token).fetch_usage()
+            return None, 60, False
+        data, wait = self.message_cls(token).fetch_usage()
+        return data, wait, True
 
     def make(self, token):
-        if self.mode == "message":
-            return _MessageSource(self, token)
-        if self.mode == "oauth":
-            return self.primary_cls(token)
-        return _AutoSource(self, token)
+        return _Source(self, token)
+
+    # --- health bookkeeping ----------------------------------------------
+    def _record(self, source, data, failure_class, primary_class=None):
+        """Outcome of one fetch. `primary_class` is set when the primary failed
+        and `source` is the fallback that was tried instead."""
+        error_class = _error_class(data)
+        if data is not None and error_class is None:
+            self.health.success(source, degraded=primary_class is not None)
+            if primary_class:
+                self.health.failure(primary_class, down=False)
+            return
+        cls = error_class or failure_class or primary_class or "network"
+        self.health.failure(cls, down=True)
 
 
-class _MessageSource:
-    def __init__(self, sel, token):
-        self.sel, self.token = sel, token
+class _Source:
+    """One fetch through the selected mode, recording health as it goes."""
 
-    def fetch_usage(self):
-        return self.sel.fetch_message(self.token)
-
-
-class _AutoSource:
     def __init__(self, sel, token):
         self.sel, self.token = sel, token
 
     def fetch_usage(self):
         sel = self.sel
-        if sel.clock() >= sel.primary_skip_until:
-            primary = sel.primary_cls(self.token)
-            data, wait = primary.fetch_usage()
-            failure = getattr(primary, "last_failure", None)
-            if data is not None or failure is None:
-                sel.soft_failures = 0
-                return data, wait
-            sel.soft_failures += 1
-            if failure == "hard" or sel.soft_failures >= TRANSIENT_LIMIT:
-                sel.primary_skip_until = sel.clock() + PRIMARY_RETRY_AFTER
-                sel.soft_failures = 0
-                logging.warning("Usage endpoint failing; using message headers for a while.")
-            logging.info("Falling back to message-header usage source.")
-        return sel.fetch_message(self.token)
+        if sel.mode == "message":
+            data, wait, ran = sel.fetch_message(self.token)
+            sel._record("msg", data, None if ran else "network")
+            return data, wait
+        primary = sel.primary_cls(self.token)
+        data, wait = primary.fetch_usage()
+        failure = getattr(primary, "last_failure", None)
+        primary_class = getattr(primary, "last_failure_class", None) or ("network" if failure else None)
+        if data is not None or failure is None or sel.mode == "oauth":
+            sel._record("oauth", data, primary_class)
+            return data, wait
+        if primary_class == "schema_changed" and sel.health.last_failure_class != "schema_changed":
+            logging.warning(f"Usage endpoint schema changed; structure sample: "
+                            f"{getattr(primary, 'schema_sample', None)}")
+        logging.info("Falling back to message-header usage source.")
+        data, wait, ran = sel.fetch_message(self.token)
+        sel._record("msg", data, None if ran else primary_class, primary_class=primary_class)
+        return data, wait

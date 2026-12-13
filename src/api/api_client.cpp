@@ -121,6 +121,13 @@ static void _read_account(uint8_t index, JsonObjectConst o) {
         strcpy(a.err, "no_token");
     }
 
+    // Usage-source health. Absent from old daemons: the slot keeps "" and
+    // nothing about the display changes.
+    if (o["hs"].is<const char*>()) {
+        strncpy(a.hs, o["hs"].as<const char*>(), sizeof(a.hs) - 1);
+        a.hs[sizeof(a.hs) - 1] = '\0';
+    }
+
     // Priority: Local Activity > Error > Idle
     a.activity = ACTIVITY_IDLE;
     if (o["act"].is<const char*>()) a.activity = _activity_from_str(o["act"].as<const char*>());

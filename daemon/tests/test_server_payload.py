@@ -59,7 +59,7 @@ def test_labels_truncated_to_eight_chars_on_the_wire():
 def test_a2_only_carries_its_own_fields():
     server.configure_accounts(["A", "B"])
     server.update_state({"ok": False, "err": "no_token", "det": "x", "src": "api"}, account=2)
-    assert set(status()["a2"]) <= {"lbl", "s", "sr", "w", "wr", "act", "ok", "st"}
+    assert set(status()["a2"]) <= {"lbl", "s", "sr", "w", "wr", "act", "ok", "st", "hs"}
 
 
 def test_a2_failure_does_not_touch_account_one():

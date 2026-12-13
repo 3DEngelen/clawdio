@@ -278,6 +278,8 @@ class DashboardPage(QWidget):
         self._last_session_reset = 0
         self._last_week_reset = 0
         self._last_src = None
+        self._last_hs = None
+        self._last_err = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 24, 24, 24)
@@ -314,8 +316,11 @@ class DashboardPage(QWidget):
         self.detail_label = QLabel("")
         self.detail_label.setObjectName("detailLabel")
         self.detail_label.setWordWrap(True)
+        self.source_label = QLabel("")
+        self.source_label.setObjectName("detailLabel")
         info_col.addWidget(self.activity_label)
         info_col.addWidget(self.detail_label)
+        info_col.addWidget(self.source_label)
         info_col.addSpacing(12)
 
         info_col.addWidget(self._gauge_block("dashboard.gauge.session", "session"))
@@ -381,8 +386,18 @@ class DashboardPage(QWidget):
         self.on_mode_changed(self.controller.current_mode)
         self._refresh_connection_info()
         self._render_activity()
+        self._render_source()
         self._render_mascot()
         self._render_gauges()
+
+    def _render_source(self):
+        src = i18n.tr(f"dashboard.source.{self._last_src}") if self._last_src in (
+            "oauth", "msg", "jsonl_estimate") else (self._last_src or "-")
+        hs = self._last_hs
+        health = i18n.tr(f"dashboard.health.{hs}") if hs in ("ok", "deg", "down") else i18n.tr("dashboard.source.unknown")
+        if hs in ("deg", "down") and self._last_err:
+            health += f" ({self._last_err})"
+        self.source_label.setText(i18n.tr("dashboard.source", src=src, health=health))
 
     def _refresh_connection_info(self):
         self.conn_http_label.setText(
@@ -454,6 +469,9 @@ class DashboardPage(QWidget):
         self._last_session_pct = int(raw_s) if raw_s is not None else None
         self._last_week_pct = int(raw_w) if raw_w is not None else None
         self._last_src = state.get("src")
+        self._last_hs = state.get("hs")
+        self._last_err = state.get("err")
+        self._render_source()
         self._last_session_reset = state.get("sr", 0)
         self._last_week_reset = state.get("wr", 0)
         self._render_gauges()

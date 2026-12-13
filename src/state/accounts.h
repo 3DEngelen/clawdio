@@ -26,6 +26,7 @@ typedef struct {
     bool       stale;           // 'st'
     activity_t activity;
     char       err[24];         // daemon error code ("rate_limit", "no_token"...)
+    char       hs[5];           // 'hs': usage-source health "ok"|"deg"|"down" ("" = old daemon)
     char       label[ACCOUNT_LABEL_LEN + 1];
 } account_t;
 
