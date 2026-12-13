@@ -26,6 +26,9 @@
 // The C3 keeps the stock layout: its board_layout.h sets this to 0.
 #define HAS_HERO_LAYOUT      1
 
+// Boot screen: 1 = full-screen Clawdio logo (logo_clawdio.h), 0 = small Anthrive logo.
+#define HAS_CLAWDIO_BOOT_LOGO 1
+
 // Session (5h) arc, top-right. Centre y is per case (HERO_*_ARC_CY below).
 #define GAUGE_SESSION_CENTER_X       250
 #define GAUGE_SESSION_RADIUS_OUTER   60

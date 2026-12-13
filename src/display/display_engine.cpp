@@ -7,7 +7,11 @@
 #include "../config/config.h"
 #include "../utils/debug.h"
 #include "../utils/sprite_alloc.h"
+#if HAS_CLAWDIO_BOOT_LOGO
+#include "logo_clawdio.h"   // generated per board into assets/generated/core2/
+#else
 #include "../sprites/logo_anthrive.h"
+#endif
 #include "../state/app_state.h"
 #include "usage_view.h"
 #if HAS_HEADER_STRIP
@@ -425,19 +429,29 @@ void DisplayEngine::play_boot_animation() {
     // Clear screen to black
     Panel::fill_screen(COLOR_BLACK);
     
+#if HAS_CLAWDIO_BOOT_LOGO
+    // Full-screen Clawdio logo (320x240, mascot + wordmark on orange).
+    static_assert(CLAWDIO_LOGO_W == SCREEN_WIDTH && CLAWDIO_LOGO_H == SCREEN_HEIGHT,
+                  "boot logo must cover the whole screen");
+    Panel::begin_write();
+    Panel::set_window(0, 0, CLAWDIO_LOGO_W - 1, CLAWDIO_LOGO_H - 1);
+    Panel::push_pixels(logo_clawdio_data, CLAWDIO_LOGO_W * CLAWDIO_LOGO_H);
+    Panel::end_write();
+#else
     // Draw "by:" above the logo
     int16_t logo_x = (SCREEN_WIDTH - LOGO_WIDTH) / 2;
     int16_t logo_y = (SCREEN_HEIGHT - LOGO_HEIGHT) / 2;
-    
+
     TextRenderer::draw_string(SCREEN_WIDTH / 2, logo_y - 20, "by:", COLOR_TEXT_SECONDARY, true, 2);
-    
+
     // Push logo to screen
     Panel::begin_write();
     Panel::set_window(logo_x, logo_y, logo_x + LOGO_WIDTH - 1, logo_y + LOGO_HEIGHT - 1);
-    
+
     // Flash-resident data: never DMA (not DMA-capable on ESP32), use the plain push.
     Panel::push_pixels(logo_anthrive_data, LOGO_WIDTH * LOGO_HEIGHT);
     Panel::end_write();
+#endif
     
     // Fade in
     for (int i = 0; i <= 255; i += 5) {

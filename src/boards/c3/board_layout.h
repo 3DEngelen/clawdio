@@ -51,6 +51,9 @@
 // defines the HERO_* block (see core2/board_layout.h).
 #define HAS_HERO_LAYOUT      0
 
+// Boot screen: 1 = full-screen Clawdio logo (logo_clawdio.h), 0 = small Anthrive logo.
+#define HAS_CLAWDIO_BOOT_LOGO 0
+
 // No touch and no second account on the C3: no header strip.
 #define HAS_HEADER_STRIP     0
 
