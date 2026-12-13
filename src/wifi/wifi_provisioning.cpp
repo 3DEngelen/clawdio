@@ -1,6 +1,7 @@
 #include "wifi_provisioning.h"
 #include "../utils/debug.h"
 #include "../i18n/i18n.h"
+#include "../utils/html_escape.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
@@ -301,7 +302,7 @@ namespace WifiProvisioning {
             const char* lang = I18n::normalize(saved);
 
             String title = I18n::tr(lang, S_P_SAVED_TITLE);
-            String body = String("<p>") + I18n::tr(lang, S_P_SAVED_PRE) + "<b>" + ssid + "</b>" +
+            String body = String("<p>") + I18n::tr(lang, S_P_SAVED_PRE) + "<b>" + html_escape(ssid) + "</b>" +
                           I18n::tr(lang, S_P_SAVED_POST) + "</p><p>" + I18n::tr(lang, S_P_SAVED_CLOSE) + "</p>";
 
             String success_html =
