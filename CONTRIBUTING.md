@@ -2,6 +2,11 @@
 
 Thanks for considering a contribution! ClawdIO has two independent halves — pick whichever matches what you're changing.
 
+Before you start, read two things:
+
+* [GLOSSARY.md](GLOSSARY.md): the project's domain terms (Account, Session window, Status payload…). Use them in code, docs and PRs, and add a term there when you introduce a new concept.
+* [docs/adr/](docs/adr/): Architecture Decision Records, which explain why the design is the way it is. Don't reverse one without writing a new ADR that replaces it.
+
 ## Firmware (`src/`)
 
 * Toolchain: [PlatformIO](https://platformio.org/), Arduino core for ESP32.
