@@ -73,7 +73,7 @@ No external servers are required. No token usage data is uploaded anywhere.
 
 ### Alternative board: M5Stack Core2 (v1.3)
 
-The firmware also builds for the M5Stack Core2 (`pio run -e m5stack-core2`). No wiring is needed: the screen, touch and power chip are on the board. It uses a 320x240 layout with the mascot on the left and the session (5h) and weekly (7d) arcs on the right, plus a header strip when two accounts are configured (see below). Details and status: [docs/ports/core2.md](docs/ports/core2.md).
+The firmware also builds for the M5Stack Core2 (`pio run -e m5stack-core2`). No wiring is needed: the screen, touch and power chip are on the board. It uses a 320x240 layout with the mascot on the left and the session (5h) arc and a weekly (7d) bar along the bottom, both showing what is left, plus a header strip when two accounts are configured (see below). Details and status: [docs/ports/core2.md](docs/ports/core2.md).
 
 Status: the Core2 build compiles in CI, and a boot log from a real unit is in [docs/ports/core2-boot.log](docs/ports/core2-boot.log). The on-device test checklist in the port plan has not been completed yet, so treat the Core2 port as work in progress.
 

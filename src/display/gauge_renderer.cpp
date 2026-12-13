@@ -4,6 +4,7 @@
 #include "../utils/math_utils.h"
 #include "../utils/debug.h"
 #include "../state/app_state.h"
+#include "usage_view.h"
 
 #include <math.h>
 
@@ -67,7 +68,18 @@ void GaugeRenderer::render(const GaugeSpec &spec, float percentage) {
     float fill_start = arc_start;
     float fill_end = arc_start + (arc_sweep * percentage);
     uint16_t fill_color = get_color(percentage);
-    
+#if HAS_HERO_LAYOUT
+    if (spec.fill_is_remaining) {
+        // A fill showing what is left is coloured by what is used.
+        switch (usage_level(usage_used_from_fill(percentage, true),
+                            g_app_data.tokens.warning_pct, g_app_data.tokens.low_pct)) {
+            case USAGE_LOW:  fill_color = COLOR_GAUGE_RED;    break;
+            case USAGE_WARN: fill_color = COLOR_GAUGE_YELLOW; break;
+            default:         fill_color = COLOR_GAUGE_GREEN;  break;
+        }
+    }
+#endif
+
     // Override for dynamic modes
     if (mode == GAUGE_MODE_LOADING) {
         float offset = fmod(_anim_ticks * 4.0f, arc_sweep);

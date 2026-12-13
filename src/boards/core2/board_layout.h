@@ -2,9 +2,10 @@
 
 // =============================================================
 // Core2 board layout — M5Stack Core2 v1.3, 320x240 ILI9342C
-// Variant B ("Split"): 176px mascot left, session gauge top-right,
-// reset timer under it, small weekly gauge below, message line at the bottom.
-// Starting values; ticket "Core2 Split layout tuned on device" refines them.
+// "Hero + bottom bar": 176px mascot left, the session arc top-right showing
+// what is LEFT of the 5h limit, and the weekly limit as a full-width bar along
+// the bottom (also what is left). Message line under the bar.
+// Starting values; ticket "Core2 layout tuned on device" refines them.
 // =============================================================
 
 // --- Display ---
@@ -19,28 +20,61 @@
 #define SPRITE_FRAME_BYTES (SPRITE_WIDTH * SPRITE_HEIGHT * SPRITE_BPP)
 
 #define SPRITE_X           8
-#define SPRITE_Y           20
+#define SPRITE_Y           17      // ends y 192; the weekly row starts at 193
 
-// --- UI Layout ---
-// Centre of the right-hand column (percentage, timer)
-#define TEXT_CENTER_X        248
+// --- Hero layout (usage shown as what is LEFT, weekly bar) ---
+// The C3 keeps the stock layout: its board_layout.h sets this to 0.
+#define HAS_HERO_LAYOUT      1
 
-// Session (5h) gauge arc
-#define GAUGE_SESSION_CENTER_X       248
-#define GAUGE_SESSION_CENTER_Y       80
+// Session (5h) arc, top-right. Centre y is per case (HERO_*_ARC_CY below).
+#define GAUGE_SESSION_CENTER_X       250
 #define GAUGE_SESSION_RADIUS_OUTER   60
-#define GAUGE_SESSION_RADIUS_INNER   52
+#define GAUGE_SESSION_RADIUS_INNER   48
 #define GAUGE_SESSION_START_DEG      225.0f
 #define GAUGE_SESSION_SWEEP_DEG      270.0f
 
-// Weekly (7d) gauge arc
-#define HAS_WEEKLY_ARC       1
-#define GAUGE_WEEKLY_CENTER_X        248
-#define GAUGE_WEEKLY_CENTER_Y        190
-#define GAUGE_WEEKLY_RADIUS_OUTER    30
-#define GAUGE_WEEKLY_RADIUS_INNER    24
-#define GAUGE_WEEKLY_START_DEG       225.0f
-#define GAUGE_WEEKLY_SWEEP_DEG       270.0f
+// Text inside and under the arc, centred on GAUGE_SESSION_CENTER_X.
+// The big "NN% left" number shrinks from scale 4 until it fits HERO_PCT_MAX_W
+// (the arc's inner chord at the number's top is about 89 px). The clear rect is
+// the same width and stays inside the ring.
+#define HERO_PCT_MAX_W       84
+#define HERO_PCT_CLEAR_W     84
+#define HERO_PCT_CLEAR_H     56
+#define HERO_TIMER_CLEAR_X   190   // right of the mascot (ends x 183)
+#define HERO_TIMER_CLEAR_W   120
+
+// Weekly bar: text row above the bar, bar filled with what is left.
+#define HERO_BAR_X           8
+#define HERO_BAR_W           304
+#define HERO_BAR_H           12
+
+// Message line: centred, scale 2 if it fits HERO_MSG_MAX_W, else scale 1.
+#define HERO_MSG_CENTER_X    160
+#define HERO_MSG_MAX_W       312
+
+// --- One account (no header strip): the full 240 px, nothing shifts ---
+#define HERO_ARC_CY          72
+#define HERO_PCT_Y           54    // "NN%" (arc centre - 18)
+#define HERO_LEFT_Y          86    // "left" under it, scale 2
+#define HERO_LABEL_Y         124   // "SESSION 5H", scale 1
+#define HERO_RESET_Y         140   // session reset timer, scale 2
+#define HERO_TIMER_CLEAR_Y   122   // label + timer rows
+#define HERO_TIMER_CLEAR_H   34
+#define HERO_WEEK_LABEL_X    8     // "WEEK NN% left", scale 2, left aligned
+#define HERO_WEEK_LABEL_Y    194
+#define HERO_WEEK_LABEL_SCALE 2
+#define HERO_WEEK_RESET_X    312   // weekly reset, scale 2, right aligned, same row
+#define HERO_WEEK_RESET_Y    194
+#define HERO_WEEK_RESET_RIGHT 1
+#define HERO_BAR_Y           210   // ends y 221
+#define HERO_WEEK_CLEAR_X    0
+#define HERO_WEEK_CLEAR_Y    193
+#define HERO_WEEK_CLEAR_W    320
+#define HERO_WEEK_CLEAR_H    29
+#define HERO_MSG_Y           225   // scale 2 is 14 px: ends y 238
+#define HERO_MSG_CLEAR_Y     222
+#define HERO_MSG_CLEAR_H     18
+#define HERO_DIVIDER_Y       0     // none
 
 // Focus mode (mascot centered, text larger)
 #define FOCUS_SPRITE_X       ((SCREEN_WIDTH - SPRITE_WIDTH) / 2)          // 72
@@ -50,15 +84,6 @@
 #define FOCUS_WIFI_X         160
 #define FOCUS_WIFI_Y         6
 
-// Texts (right column)
-#define WEEKLY_BADGE_X       248
-#define WEEKLY_BADGE_Y       160
-#define USAGE_TEXT_Y         58
-#define PCT_TEXT_Y           70
-#define USED_TEXT_Y          100
-#define TIMER_TEXT_Y         146
-#define NOTIF_TEXT_Y         222
-
 // Touch (FT6336). Swipe or a tap on the header strip swaps the displayed account.
 #define HAS_TOUCH            1
 #define HEADER_STRIP_H       40    // full-width tap target at the top of the screen
@@ -66,20 +91,46 @@
 #define TOUCH_TAP_MAX_PX     12    // finger drift a tap may have
 
 // Header strip, drawn only with 2+ accounts (see header_strip.h). With one
-// account there is no strip and nothing below moves. With the strip, the
-// mascot, gauges and right-column texts shift down by HEADER_CONTENT_DY so the
-// 176 px mascot (y 40..215) still fits above the message line (y 222).
-// The weekly arc centre moves to GAUGE_WEEKLY_CENTER_Y + HEADER_CONTENT_DY (210);
-// radius 30 reaches y 240, but its open bottom gap leaves only the arc ends
-// (about y 231) above the message line.
-// TODO(device): confirm 176 px fits under the strip (else 160 px sprites),
-// and that the weekly arc and divider look right.
+// account there is no strip and nothing moves.
+//
+// With the strip only 200 px are left (y 40..239), and the 176 px mascot (sprites
+// exist at 176 only) takes y 40..215. So the one-account bottom bar cannot be
+// used: the weekly limit moves into the right column under the session arc as a
+// compact block (label row, thin bar, reset row), the arc moves down so its top
+// ring stays below the strip, and the message line sits under a divider in the
+// 24 px below the mascot, at scale 2 only if it fits. Mascot y = SPRITE_Y +
+// HEADER_CONTENT_DY = 40.
+// TODO(device): every HERO_STRIP_* value is computed, not seen on the panel:
+// check the arc top (y 40), the stacked texts and the 24 px message band.
 #define HAS_HEADER_STRIP     1
-#define HEADER_CONTENT_DY    20
-// Message line under a full-width divider, just below the shifted weekly arc ends.
-// TODO(device): tune; the divider may touch the arc ends.
-#define HEADER_NOTIF_Y       (GAUGE_WEEKLY_CENTER_Y + HEADER_CONTENT_DY + (GAUGE_WEEKLY_RADIUS_OUTER * 7) / 10 + 1)  // 232
-#define HEADER_DIVIDER_Y     (HEADER_NOTIF_Y - 2)   // 230
+#define HEADER_CONTENT_DY    23
+
+#define HERO_STRIP_ARC_CY          100   // ring top y 40, open end about y 142
+#define HERO_STRIP_PCT_Y           82
+#define HERO_STRIP_LEFT_Y          114
+#define HERO_STRIP_LABEL_Y         146
+#define HERO_STRIP_RESET_Y         158
+#define HERO_STRIP_TIMER_CLEAR_Y   144
+#define HERO_STRIP_TIMER_CLEAR_H   32
+#define HERO_STRIP_WEEK_LABEL_X    192   // right column, scale 1: "WEEK NN% left"
+#define HERO_STRIP_WEEK_LABEL_Y    180
+#define HERO_STRIP_WEEK_LABEL_SCALE 1
+#define HERO_STRIP_WEEK_RESET_X    192   // own row under the bar, left aligned
+#define HERO_STRIP_WEEK_RESET_Y    202
+#define HERO_STRIP_WEEK_RESET_RIGHT 0
+#define HERO_STRIP_BAR_X           192
+#define HERO_STRIP_BAR_Y           191
+#define HERO_STRIP_BAR_W           120
+#define HERO_STRIP_BAR_H           8
+#define HERO_STRIP_WEEK_CLEAR_X    188
+#define HERO_STRIP_WEEK_CLEAR_Y    178
+#define HERO_STRIP_WEEK_CLEAR_W    132
+#define HERO_STRIP_WEEK_CLEAR_H    36
+#define HERO_STRIP_MSG_Y           223
+#define HERO_STRIP_MSG_CLEAR_Y     220
+#define HERO_STRIP_MSG_CLEAR_H     20
+#define HERO_STRIP_DIVIDER_Y       219   // 1 px, between the mascot (ends y 215) and the message
+
 #define HEADER_CLEAR_X       24    // strip redraw leaves the WiFi icon (x 8..19) alone
 #define HEADER_LABEL_X       76    // centre of the account label
 #define HEADER_LABEL_Y       12
@@ -96,7 +147,3 @@
 #define WIFI_ICON_X          8
 #define WIFI_ICON_Y          4
 #define WIFI_ICON_SIZE       12
-
-// Clear-rect sizes for the text layers (must stay clear of the mascot and arcs)
-#define PCT_CLEAR_H          (USED_TEXT_Y + 8 - USAGE_TEXT_Y)   // 50
-#define TIMER_CLEAR_W        120   // x = 188..307, right of the mascot (ends x=183)

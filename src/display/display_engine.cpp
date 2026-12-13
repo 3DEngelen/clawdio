@@ -9,6 +9,7 @@
 #include "../utils/sprite_alloc.h"
 #include "../sprites/logo_anthrive.h"
 #include "../state/app_state.h"
+#include "usage_view.h"
 #if HAS_HEADER_STRIP
 #include "header_strip.h"
 #include "../state/accounts.h"
@@ -38,8 +39,14 @@ static char     _notification_text[32] = "";
 static uint8_t  _wifi_status = 0;
 
 // 7-day weekly usage badge — always-on secondary readout, never toggled.
+#if !HAS_HERO_LAYOUT
 static char     _weekly_badge_text[16] = "7D 0%";
+#endif
 static uint8_t  _weekly_pct_cached = 0;
+#if HAS_HERO_LAYOUT
+static uint32_t _weekly_reset_min = 0;
+static bool     _weekly_stale = false;
+#endif
 
 // Backlight control
 static uint8_t _target_brightness = 255;
@@ -72,21 +79,57 @@ static void _render_background() {
     LOG_DISP("Background rendered");
 }
 
+#if HAS_HERO_LAYOUT
+// Vertical positions of the hero layout for the current case, taken from board_layout.h.
+struct hero_layout_t {
+    int16_t arc_cy, pct_y, left_y, label_y, reset_y, timer_clear_y, timer_clear_h;
+    int16_t week_label_x, week_label_y, week_reset_x, week_reset_y;
+    uint8_t week_label_scale;
+    bool    week_reset_right;
+    int16_t bar_x, bar_y, bar_w, bar_h;
+    int16_t week_clear_x, week_clear_y, week_clear_w, week_clear_h;
+    int16_t msg_y, msg_clear_y, msg_clear_h, divider_y;
+};
+
+static const hero_layout_t HERO_ONE = {
+    HERO_ARC_CY, HERO_PCT_Y, HERO_LEFT_Y, HERO_LABEL_Y, HERO_RESET_Y, HERO_TIMER_CLEAR_Y, HERO_TIMER_CLEAR_H,
+    HERO_WEEK_LABEL_X, HERO_WEEK_LABEL_Y, HERO_WEEK_RESET_X, HERO_WEEK_RESET_Y,
+    HERO_WEEK_LABEL_SCALE, HERO_WEEK_RESET_RIGHT != 0,
+    HERO_BAR_X, HERO_BAR_Y, HERO_BAR_W, HERO_BAR_H,
+    HERO_WEEK_CLEAR_X, HERO_WEEK_CLEAR_Y, HERO_WEEK_CLEAR_W, HERO_WEEK_CLEAR_H,
+    HERO_MSG_Y, HERO_MSG_CLEAR_Y, HERO_MSG_CLEAR_H, HERO_DIVIDER_Y,
+};
+
+#if HAS_HEADER_STRIP
+static const hero_layout_t HERO_STRIP = {
+    HERO_STRIP_ARC_CY, HERO_STRIP_PCT_Y, HERO_STRIP_LEFT_Y, HERO_STRIP_LABEL_Y, HERO_STRIP_RESET_Y,
+    HERO_STRIP_TIMER_CLEAR_Y, HERO_STRIP_TIMER_CLEAR_H,
+    HERO_STRIP_WEEK_LABEL_X, HERO_STRIP_WEEK_LABEL_Y, HERO_STRIP_WEEK_RESET_X, HERO_STRIP_WEEK_RESET_Y,
+    HERO_STRIP_WEEK_LABEL_SCALE, HERO_STRIP_WEEK_RESET_RIGHT != 0,
+    HERO_STRIP_BAR_X, HERO_STRIP_BAR_Y, HERO_STRIP_BAR_W, HERO_STRIP_BAR_H,
+    HERO_STRIP_WEEK_CLEAR_X, HERO_STRIP_WEEK_CLEAR_Y, HERO_STRIP_WEEK_CLEAR_W, HERO_STRIP_WEEK_CLEAR_H,
+    HERO_STRIP_MSG_Y, HERO_STRIP_MSG_CLEAR_Y, HERO_STRIP_MSG_CLEAR_H, HERO_STRIP_DIVIDER_Y,
+};
+static const hero_layout_t &_hero() { return _content_dy != 0 ? HERO_STRIP : HERO_ONE; }
+#else
+static const hero_layout_t &_hero() { return HERO_ONE; }
+#endif
+#endif
+
 static GaugeRenderer::GaugeSpec _session_spec() {
+#if HAS_HERO_LAYOUT
+    // The arc shows what is left, coloured by what is used.
+    return { GAUGE_SESSION_CENTER_X, _hero().arc_cy,
+             GAUGE_SESSION_RADIUS_OUTER, GAUGE_SESSION_RADIUS_INNER,
+             GAUGE_SESSION_START_DEG, GAUGE_SESSION_SWEEP_DEG,
+             true, true };
+#else
     return { GAUGE_SESSION_CENTER_X, (int16_t)(GAUGE_SESSION_CENTER_Y + _content_dy),
              GAUGE_SESSION_RADIUS_OUTER, GAUGE_SESSION_RADIUS_INNER,
              GAUGE_SESSION_START_DEG, GAUGE_SESSION_SWEEP_DEG,
-             true };
-}
-
-#if HAS_WEEKLY_ARC
-static GaugeRenderer::GaugeSpec _weekly_spec() {
-    return { GAUGE_WEEKLY_CENTER_X, (int16_t)(GAUGE_WEEKLY_CENTER_Y + _content_dy),
-             GAUGE_WEEKLY_RADIUS_OUTER, GAUGE_WEEKLY_RADIUS_INNER,
-             GAUGE_WEEKLY_START_DEG, GAUGE_WEEKLY_SWEEP_DEG,
-             false };
-}
+             true, false };
 #endif
+}
 
 static void _render_gauge() {
     if (_focus_mode) return;
@@ -110,6 +153,76 @@ static void _render_mascot() {
     Panel::end_write();
 }
 
+#if HAS_HERO_LAYOUT
+// Hero layout: percentages and bars show what is LEFT; colours follow what is
+// USED (see usage_view.h). Texts are positioned per case: one account (full
+// screen) or with the header strip (weekly limit moves into the right column).
+static uint16_t _usage_color(int used_pct) {
+    switch (usage_level(used_pct, g_app_data.tokens.warning_pct, g_app_data.tokens.low_pct)) {
+        case USAGE_LOW:  return COLOR_GAUGE_RED;
+        case USAGE_WARN: return COLOR_GAUGE_YELLOW;
+        default:         return COLOR_GAUGE_GREEN;
+    }
+}
+
+// Draw text with its right edge at x (the font renderer only left-aligns or centres).
+static void _draw_right(int16_t x, int16_t y, const char *s, uint16_t color, uint8_t scale) {
+    TextRenderer::draw_string(x - (int16_t)TextRenderer::string_width(s, scale), y, s, color, false, scale);
+}
+
+static void _render_percentage() {
+    if (_focus_mode) return;
+    const hero_layout_t &h = _hero();
+    // Clear rect sits inside the ring (HERO_PCT_CLEAR_W), above the mascot's right edge.
+    TextRenderer::clear_region(GAUGE_SESSION_CENTER_X - HERO_PCT_CLEAR_W / 2, h.pct_y - 4,
+                               HERO_PCT_CLEAR_W, HERO_PCT_CLEAR_H);
+    if (!_usage_visible) return;
+
+    // _pct_text holds the USED share ("~" prefix when stale).
+    const bool stale = _pct_text[0] == '~';
+    const int used = atoi(stale ? _pct_text + 1 : _pct_text);
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%s%d%%", stale ? "~" : "", usage_remaining_pct(used));
+    uint8_t scale = 4;
+    while (scale > 1 && TextRenderer::string_width(buf, scale) > HERO_PCT_MAX_W) scale--;
+    TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.pct_y, buf, _usage_color(used), true, scale);
+    TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.left_y, I18n::tr(S_LEFT), COLOR_TEXT_PRIMARY, true, 2);
+}
+
+static void _render_timer() {
+    if (_focus_mode) return;
+    const hero_layout_t &h = _hero();
+    TextRenderer::clear_region(HERO_TIMER_CLEAR_X, h.timer_clear_y, HERO_TIMER_CLEAR_W, h.timer_clear_h);
+    TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.label_y, I18n::tr(S_SESSION_5H), COLOR_TEXT_SECONDARY, true, 1);
+    if (_timer_text[0] == '\0') return;
+    char full_text[64];
+    snprintf(full_text, sizeof(full_text), "%s %s", I18n::tr(S_RESET_IN), _timer_text);
+    TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.reset_y, full_text, COLOR_TEXT_PRIMARY, true, 2);
+}
+
+// Weekly limit: "WEEK NN% left" + reset time + a bar filled with what is left.
+static void _render_weekly_badge() {
+    if (_focus_mode) return;
+    const hero_layout_t &h = _hero();
+    TextRenderer::clear_region(h.week_clear_x, h.week_clear_y, h.week_clear_w, h.week_clear_h);
+
+    const uint16_t color = _usage_color(_weekly_pct_cached);
+    const int remaining = usage_remaining_pct(_weekly_pct_cached);
+    char text[48];
+    snprintf(text, sizeof(text), "%s %s%d%% %s", I18n::tr(S_WEEK), _weekly_stale ? "~" : "", remaining, I18n::tr(S_LEFT));
+    TextRenderer::draw_string(h.week_label_x, h.week_label_y, text, color, false, h.week_label_scale);
+
+    char when[24];
+    usage_format_reset(when, sizeof(when), _weekly_reset_min);
+    snprintf(text, sizeof(text), "%s %s", I18n::tr(S_RESET_IN), when);
+    if (h.week_reset_right) _draw_right(h.week_reset_x, h.week_reset_y, text, COLOR_TEXT_PRIMARY, h.week_label_scale);
+    else TextRenderer::draw_string(h.week_reset_x, h.week_reset_y, text, COLOR_TEXT_PRIMARY, false, h.week_label_scale);
+
+    const int fill = usage_bar_fill_px(h.bar_w, remaining);
+    if (fill > 0) Panel::fill_rect(h.bar_x, h.bar_y, fill, h.bar_h, color);
+    if (fill < h.bar_w) Panel::fill_rect(h.bar_x + fill, h.bar_y, h.bar_w - fill, h.bar_h, COLOR_GAUGE_BG);
+}
+#else
 static void _render_percentage() {
     if (_focus_mode) return;
     // Clear previous text areas. Height (PCT_CLEAR_H) comes from the board layout so this never
@@ -147,10 +260,6 @@ static void _render_timer() {
 
 static void _render_weekly_badge() {
     if (_focus_mode) return;
-#if HAS_WEEKLY_ARC
-    GaugeRenderer::render(_weekly_spec(), _weekly_pct_cached / 100.0f);
-    return;
-#endif
 
     TextRenderer::clear_region(WEEKLY_BADGE_X - 45, WEEKLY_BADGE_Y, 90, 9);
 
@@ -162,6 +271,8 @@ static void _render_weekly_badge() {
 
     TextRenderer::draw_string(WEEKLY_BADGE_X, WEEKLY_BADGE_Y, _weekly_badge_text, color, true, 1);
 }
+
+#endif
 
 #if HAS_HEADER_STRIP
 static void _fill_dot(int16_t cx, int16_t cy, int16_t r, uint16_t color) {
@@ -239,6 +350,25 @@ static void _render_wifi_icon() {
     }
 }
 
+#if HAS_HERO_LAYOUT
+// Focus mode keeps the stock larger centred line; otherwise the message sits
+// under the weekly bar (or under the divider with the header strip), at scale 2
+// when it fits and scale 1 when not.
+static void _render_notification() {
+    if (_focus_mode) {
+        TextRenderer::clear_region(FOCUS_TEXT_CENTER_X - 100, FOCUS_NOTIF_Y, 200, 20);
+        if (_focus_text[0] == '\0') return;
+        TextRenderer::draw_string(FOCUS_TEXT_CENTER_X, FOCUS_NOTIF_Y, _focus_text, COLOR_WHITE, true, 2);
+        return;
+    }
+    const hero_layout_t &h = _hero();
+    if (h.divider_y != 0) Panel::fill_rect(0, h.divider_y, SCREEN_WIDTH, 1, COLOR_TEXT_DIM);
+    TextRenderer::clear_region(0, h.msg_clear_y, SCREEN_WIDTH, h.msg_clear_h);
+    if (_notification_text[0] == '\0') return;
+    const uint8_t scale = TextRenderer::string_width(_notification_text, 2) <= HERO_MSG_MAX_W ? 2 : 1;
+    TextRenderer::draw_string(HERO_MSG_CENTER_X, h.msg_y, _notification_text, COLOR_TEXT_PRIMARY, true, scale);
+}
+#else
 static void _render_notification() {
     // In focus mode, the text is larger and the mascot is moved to Y=56.
     // The mascot ends at Y=184 (56 + 128). So we put the text safely at Y=188
@@ -253,23 +383,13 @@ static void _render_notification() {
     const int16_t cx = _focus_mode ? FOCUS_TEXT_CENTER_X : TEXT_CENTER_X;
     int16_t clear_x = cx - 100;
     int16_t clear_w = 200;
-#if HAS_HEADER_STRIP
-    if (!_focus_mode && _content_dy != 0) {
-        // The shifted weekly arc ends reach about y 231, so the message line
-        // sits below them under a full-width divider. Clamp to the screen.
-        y_pos = HEADER_NOTIF_Y;
-        clear_h = SCREEN_HEIGHT - HEADER_NOTIF_Y;
-        Panel::fill_rect(0, HEADER_DIVIDER_Y, SCREEN_WIDTH, 1, COLOR_TEXT_DIM);
-    }
-    if (clear_x < 0) clear_x = 0;
-    if (clear_x + clear_w > SCREEN_WIDTH) clear_w = SCREEN_WIDTH - clear_x;
-#endif
     TextRenderer::clear_region(clear_x, y_pos, clear_w, clear_h);
     const char* text = _focus_mode ? _focus_text : _notification_text;
     if (text[0] == '\0') return;
 
     TextRenderer::draw_string(cx, y_pos, text, _focus_mode ? COLOR_WHITE : COLOR_TEXT_PRIMARY, true, _focus_mode ? 2 : 1);
 }
+#endif
 
 // --- Public API ---
 
@@ -445,7 +565,11 @@ void DisplayEngine::update_sprite(const uint16_t *frame_data) {
 }
 
 void DisplayEngine::update_tokens(const token_data_t &tokens) {
+#if HAS_HERO_LAYOUT
+    update_gauge(usage_remaining_pct(tokens.session_pct) / 100.0f);   // the arc shows what is left
+#else
     update_gauge(tokens.session_pct / 100.0f);
+#endif
 
     char pct_buf[16];
     if (tokens.stale) {
@@ -464,6 +588,16 @@ void DisplayEngine::update_tokens(const token_data_t &tokens) {
     }
     update_timer_text(timer_buf);
 
+#if HAS_HERO_LAYOUT
+    // The weekly bar shows the percentage, the stale mark and the reset time.
+    if (tokens.weekly_pct != _weekly_pct_cached || tokens.stale != _weekly_stale ||
+        tokens.weekly_reset_min != _weekly_reset_min) {
+        _weekly_pct_cached = tokens.weekly_pct;
+        _weekly_stale = tokens.stale;
+        _weekly_reset_min = tokens.weekly_reset_min;
+        mark_dirty(LAYER_WEEKLY_BADGE);
+    }
+#else
     char weekly_buf[16];
     snprintf(weekly_buf, sizeof(weekly_buf), "7D %u%%", (unsigned)tokens.weekly_pct);
     if (strcmp(_weekly_badge_text, weekly_buf) != 0) {
@@ -472,6 +606,7 @@ void DisplayEngine::update_tokens(const token_data_t &tokens) {
         _weekly_pct_cached = tokens.weekly_pct;
         mark_dirty(LAYER_WEEKLY_BADGE);
     }
+#endif
 }
 
 void DisplayEngine::update_gauge(float percentage) {

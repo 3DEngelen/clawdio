@@ -30,6 +30,7 @@ namespace GaugeRenderer {
         float   start_deg;
         float   sweep_deg;
         bool    animated;   // Follow the dynamic mode (spinner, pulse, ...)
+        bool    fill_is_remaining; // percentage is what is LEFT: colour by 100 - fill (HAS_HERO_LAYOUT boards)
     };
 
     // Initialize gauge renderer (pre-compute lookup tables)
