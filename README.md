@@ -30,7 +30,7 @@ No cloud account, no subscription, no app store. It's a local HTTP server talkin
 * **Automatic monitoring mode** and **Custom mode**.
 * **Windows desktop companion application** (Runs silently in the system tray).
 * **Auto-start with Windows**.
-* **Bilingual out of the box** (English and Portuguese support).
+* **Multilingual out of the box**: English (default), Portuguese and Dutch, on the device and in the desktop app. The C3 build ships English and Portuguese only (flash); the Core2 build has all three. Adding a language is one file, see [CONTRIBUTING.md](CONTRIBUTING.md).
 * **USB-C powered** (ESP32 SuperMini C3, or M5Stack Core2).
 * **Two boards**: the original round-display ESP32-C3 build, and an M5Stack Core2 build on its 320x240 touch screen.
 * **Optional second Claude account** (Core2): swap between two accounts by touch.
