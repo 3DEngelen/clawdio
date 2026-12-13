@@ -1,0 +1,19 @@
+{
+  "act": "idle",
+  "det": "",
+  "err": "token_expired",
+  "error": "token_expired",
+  "hs": "down",
+  "lang": "en",
+  "ok": false,
+  "pi": 780,
+  "s": null,
+  "sr": 0,
+  "src": "jsonl",
+  "st": false,
+  "tcp": 95,
+  "tlp": 80,
+  "twp": 50,
+  "w": null,
+  "wr": 0
+}

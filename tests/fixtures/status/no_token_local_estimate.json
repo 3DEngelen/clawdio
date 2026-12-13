@@ -1,0 +1,18 @@
+{
+  "act": "idle",
+  "det": "",
+  "err": "no_token",
+  "hs": "down",
+  "lang": "en",
+  "ok": false,
+  "pi": 60,
+  "s": 37,
+  "sr": 0,
+  "src": "jsonl_estimate",
+  "st": false,
+  "tcp": 95,
+  "tlp": 80,
+  "twp": 50,
+  "w": 12,
+  "wr": 0
+}

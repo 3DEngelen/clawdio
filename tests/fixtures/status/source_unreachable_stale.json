@@ -1,0 +1,17 @@
+{
+  "act": "idle",
+  "det": "",
+  "hs": "ok",
+  "lang": "en",
+  "ok": true,
+  "pi": 300,
+  "s": 42,
+  "sr": 100,
+  "src": "oauth",
+  "st": true,
+  "tcp": 95,
+  "tlp": 80,
+  "twp": 50,
+  "w": 7,
+  "wr": 5000
+}

@@ -541,45 +541,6 @@ const char* StateMachine::state_name(app_state_t state) {
     return "UNKNOWN";
 }
 
-activity_t StateMachine::parse_activity(const char *str) {
-    if (strcmp(str, "idle") == 0)      return ACTIVITY_IDLE;
-    if (strcmp(str, "thinking") == 0)  return ACTIVITY_THINKING;
-    if (strcmp(str, "reading") == 0)   return ACTIVITY_READING;
-    if (strcmp(str, "writing") == 0)   return ACTIVITY_WRITING;
-    if (strcmp(str, "building") == 0)  return ACTIVITY_BUILDING;
-    if (strcmp(str, "error") == 0)     return ACTIVITY_ERROR;
-    if (strcmp(str, "done") == 0)      return ACTIVITY_DONE;
-    if (strcmp(str, "login_required") == 0) return ACTIVITY_LOGIN_REQUIRED;
-    return ACTIVITY_UNKNOWN;
-}
-
-app_state_t StateMachine::parse_state_key(const char *str) {
-    if (strcmp(str, "boot") == 0)             return STATE_BOOT;
-    if (strcmp(str, "wifi_setup") == 0)       return STATE_WIFI_SETUP;
-    if (strcmp(str, "connecting_wifi") == 0)  return STATE_CONNECTING_WIFI;
-    if (strcmp(str, "wifi_failed") == 0)      return STATE_WIFI_FAILED;
-    if (strcmp(str, "idle") == 0)             return STATE_IDLE;
-    if (strcmp(str, "thinking") == 0)         return STATE_THINKING;
-    if (strcmp(str, "reading") == 0)          return STATE_READING;
-    if (strcmp(str, "working") == 0)          return STATE_WORKING;
-    if (strcmp(str, "compiling") == 0)        return STATE_COMPILING;
-    if (strcmp(str, "answer_finished") == 0)  return STATE_ANSWER_FINISHED;
-    if (strcmp(str, "low_tokens") == 0)       return STATE_LOW_TOKENS;
-    if (strcmp(str, "sad") == 0)              return STATE_SAD;
-    if (strcmp(str, "ending") == 0)           return STATE_ENDING;
-    if (strcmp(str, "overloaded") == 0)       return STATE_OVERLOADED;
-    if (strcmp(str, "error") == 0)            return STATE_ERROR;
-    if (strcmp(str, "rate_limited") == 0)     return STATE_RATE_LIMITED;
-    if (strcmp(str, "login_required") == 0)   return STATE_LOGIN_REQUIRED;
-    if (strcmp(str, "sleeping") == 0)         return STATE_SLEEPING;
-    if (strcmp(str, "yawning") == 0)          return STATE_YAWNING;
-    if (strcmp(str, "celebration") == 0)      return STATE_CELEBRATION;
-    if (strcmp(str, "happy") == 0)            return STATE_HAPPY;
-    if (strcmp(str, "love") == 0)             return STATE_LOVE;
-    if (strcmp(str, "cool") == 0)             return STATE_COOL;
-    return STATE_COUNT;
-}
-
 void StateMachine::enter_debug_state(app_state_t state) {
     _debug_override = true;
     force_state(state);

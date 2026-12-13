@@ -24,13 +24,6 @@ namespace StateMachine {
     // Get state name string (for debug logging)
     const char* state_name(app_state_t state);
 
-    // Get activity from string (API response parsing)
-    activity_t parse_activity(const char *str);
-
-    // Get a state from its API debug key (e.g. "sleeping", "low_tokens"),
-    // or STATE_COUNT if the string doesn't match any known state.
-    app_state_t parse_state_key(const char *str);
-
     // The CLI control panel's "show me any expression on demand" mode.
     // Freezes evaluate() (no automatic transitions) and always shows just
     // the mascot (gauge/%/timer hidden), regardless of which state this is —
