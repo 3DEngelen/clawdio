@@ -102,10 +102,7 @@ class StatusPayload:
         or API_ERROR. Earlier percentages are kept; the Device is told why."""
         if kind not in _FAILURE_OK:
             raise ValueError(f"unknown failure kind: {kind!r}")
-        fields = {"ok": _FAILURE_OK[kind], "st": False, "err": kind}
-        if kind == TOKEN_EXPIRED:
-            fields["error"] = kind  # legacy wart, fixture-pinned; removed with the leak fix
-        self._merge(account, fields)
+        self._merge(account, {"ok": _FAILURE_OK[kind], "st": False, "err": kind})
 
     def record_stale(self, account):
         """The Usage source is unreachable but an earlier reading exists: keep

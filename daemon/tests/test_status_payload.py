@@ -30,7 +30,8 @@ def good_reading(p, account=1, **kw):
 def test_every_fixture_has_a_scenario_test():
     covered = {"fresh_daemon_no_reading", "one_account_good_reading", "two_accounts",
                "token_expired_login_required", "no_token_local_estimate",
-               "source_unreachable_stale", "negative_reset_clamped"}
+               "source_unreachable_stale", "negative_reset_clamped",
+               "rate_limited", "rate_limited_then_recovered"}
     assert {f.stem for f in FIXTURES.glob("*.json")} == covered
 
 
@@ -80,6 +81,29 @@ def test_source_unreachable_stale_keeps_the_last_reading():
     p.record_poll(1, 300, "ok")
     p.record_stale(1)
     assert p.snapshot() == fixture("source_unreachable_stale")
+
+
+def _rate_limited(p):
+    good_reading(p)
+    p.set_activity(1, "reading", "Reading main.py")
+    p.record_poll(1, 300, "ok")
+    p.record_failure(1, RATE_LIMIT)
+    p.record_poll(1, 600, "ok")
+
+
+def test_rate_limited():
+    p = StatusPayload()
+    _rate_limited(p)
+    assert p.snapshot() == fixture("rate_limited")
+
+
+def test_rate_limited_then_recovered_equals_the_good_reading():
+    p = StatusPayload()
+    _rate_limited(p)
+    good_reading(p)
+    p.record_poll(1, 300, "ok")
+    assert p.snapshot() == fixture("rate_limited_then_recovered")
+    assert fixture("rate_limited_then_recovered") == fixture("one_account_good_reading")
 
 
 def test_negative_reset_countdown_is_clamped():

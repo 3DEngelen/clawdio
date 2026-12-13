@@ -111,6 +111,21 @@ static void test_fixtures() {
         CHECK(!a.has_err);
     }
 
+    // Rate limited (HTTP 429): the last reading stays valid, err says why, no internal keys.
+    if (fixture("rate_limited", p)) {
+        const status_account_t &a = p.account[0];
+        CHECK(a.has_ok && a.ok && a.has_st && !a.st);
+        CHECK(a.has_s && a.s == 42 && a.has_w && a.w == 7);
+        CHECK(a.has_err && std::strcmp(a.err, "rate_limit") == 0);
+    }
+
+    // Recovered after the limit: err is gone and the document is the plain good reading.
+    if (fixture("rate_limited_then_recovered", p)) {
+        const status_account_t &a = p.account[0];
+        CHECK(a.has_ok && a.ok && a.has_s && a.s == 42);
+        CHECK(!a.has_err);
+    }
+
     // The Daemon clamps a negative Reset countdown to 0 before sending.
     if (fixture("negative_reset_clamped", p)) {
         const status_account_t &a = p.account[0];
