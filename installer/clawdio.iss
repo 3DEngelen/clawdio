@@ -160,15 +160,15 @@ begin
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'ClawdIO');
 end;
 
-; ---------------------------------------------------------------------------
-; Uninstall notes:
-;   - [Files] entries are removed automatically by Inno Setup on uninstall.
-;   - Start Menu / Desktop shortcuts (declared in [Icons]) are removed automatically.
-;   - The autostart Run value is removed automatically via Flags: uninsdeletevalue above.
-;   - We deliberately do NOT delete HKCU\Software\Anthrive\ClawdIO (or wherever the GUI's
-;     QSettings actually land) here. This is intentional: standard Windows uninstall behavior is
-;     to preserve user preferences/settings unless the user explicitly resets them from within the
-;     app, so a reinstall or update doesn't silently wipe the user's configuration (API keys via
-;     credentials.py, window layout, etc.). If a "full reset" uninstall option is wanted later, add
-;     an explicit opt-in checkbox on the uninstall page rather than deleting by default.
-; ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Uninstall notes:
+//   - [Files] entries are removed automatically by Inno Setup on uninstall.
+//   - Start Menu / Desktop shortcuts (declared in [Icons]) are removed automatically.
+//   - The autostart Run value is removed automatically via Flags: uninsdeletevalue above.
+//   - We deliberately do NOT delete HKCU\Software\Anthrive\ClawdIO (or wherever the GUI's
+//     QSettings actually land) here. This is intentional: standard Windows uninstall behavior is
+//     to preserve user preferences/settings unless the user explicitly resets them from within the
+//     app, so a reinstall or update doesn't silently wipe the user's configuration (API keys via
+//     credentials.py, window layout, etc.). If a "full reset" uninstall option is wanted later, add
+//     an explicit opt-in checkbox on the uninstall page rather than deleting by default.
+// ---------------------------------------------------------------------------
