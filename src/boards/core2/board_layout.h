@@ -116,22 +116,22 @@
 #define HERO_STRIP_TIMER_CLEAR_Y   144
 #define HERO_STRIP_TIMER_CLEAR_H   32
 // Weekly limit: full width along the bottom, in the 24 px under the mascot
-// (y 216..239): label row at scale 1, then the bar. No divider.
+// (y 216..239): label row at scale 2 (14 px), then the bar. No divider.
 #define HERO_STRIP_WEEK_LABEL_X    8
-#define HERO_STRIP_WEEK_LABEL_Y    217
-#define HERO_STRIP_WEEK_LABEL_SCALE 1
+#define HERO_STRIP_WEEK_LABEL_Y    216
+#define HERO_STRIP_WEEK_LABEL_SCALE 2
 #define HERO_STRIP_WEEK_RESET_X    312   // same row, right aligned
-#define HERO_STRIP_WEEK_RESET_Y    217
+#define HERO_STRIP_WEEK_RESET_Y    216
 #define HERO_STRIP_WEEK_RESET_RIGHT 1
 #define HERO_STRIP_BAR_X           8
-#define HERO_STRIP_BAR_Y           227
+#define HERO_STRIP_BAR_Y           231
 #define HERO_STRIP_BAR_W           304
-#define HERO_STRIP_BAR_H           11    // ends y 237
+#define HERO_STRIP_BAR_H           8     // ends y 238
 #define HERO_STRIP_WEEK_CLEAR_X    0
 #define HERO_STRIP_WEEK_CLEAR_Y    216
 #define HERO_STRIP_WEEK_CLEAR_W    320
 #define HERO_STRIP_WEEK_CLEAR_H    24
-// Message line: wrapped (scale 1, up to 3 lines) in the right column under the
+// Message line: wrapped (scale 2 up to 2 lines, else scale 1 up to 3) in the right column under the
 // session arc, where the weekly block used to be.
 #define HERO_STRIP_MSG_X           252   // column centre
 #define HERO_STRIP_MSG_W           124   // wrap width

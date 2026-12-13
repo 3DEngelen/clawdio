@@ -359,13 +359,15 @@ static void _render_wifi_icon() {
 }
 
 #if HAS_HERO_LAYOUT
-// Word-wrap `text` at scale 1 into at most 3 centred lines of max_w px (the rest is cut).
-static void _draw_wrapped(int16_t cx, int16_t y, int16_t max_w, const char *text) {
+// Word-wrap `text` into centred lines of at most max_w px. Returns true when
+// all of it fitted in max_lines; draws only when `draw` is set.
+static bool _wrap_text(int16_t cx, int16_t y, int16_t max_w, const char *text,
+                       uint8_t scale, int max_lines, bool draw) {
+    const int line_h = 8 * scale + 2;
     char line[48];
-    size_t len = 0;
     const char *p = text;
-    for (int row = 0; row < 3 && *p; row++) {
-        len = 0;
+    for (int row = 0; row < max_lines && *p; row++) {
+        size_t len = 0;
         line[0] = '\0';
         while (*p) {
             const char *end = p;
@@ -378,14 +380,21 @@ static void _draw_wrapped(int16_t cx, int16_t y, int16_t max_w, const char *text
             if (len) cand[n++] = ' ';
             memcpy(cand + n, p, wlen);
             cand[n + wlen] = '\0';
-            if (len && TextRenderer::string_width(cand, 1) > (uint16_t)max_w) break;
+            if (len && TextRenderer::string_width(cand, scale) > (uint16_t)max_w) break;
             memcpy(line, cand, n + wlen + 1);
             len = n + wlen;
             p = end;
             while (*p == ' ') p++;
         }
-        TextRenderer::draw_string(cx, y + row * 10, line, COLOR_TEXT_PRIMARY, true, 1);
+        if (draw) TextRenderer::draw_string(cx, y + row * line_h, line, COLOR_TEXT_PRIMARY, true, scale);
     }
+    return *p == '\0';
+}
+
+// Column message: scale 2 over 2 lines when it fits, else scale 1 over 3 (cut after that).
+static void _draw_wrapped(int16_t cx, int16_t y, int16_t max_w, const char *text) {
+    if (_wrap_text(cx, y, max_w, text, 2, 2, false)) _wrap_text(cx, y, max_w, text, 2, 2, true);
+    else _wrap_text(cx, y, max_w, text, 1, 3, true);
 }
 
 // Focus mode keeps the stock larger centred line; otherwise the message sits
