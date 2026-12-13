@@ -49,6 +49,37 @@ Official mechanical files **[source]**:
 
 Design implications **[inference]**: pocket 54.0 mm + ~0.3–0.4 mm per side of clearance, with R5 + clearance corners. Leave the face open (touch screen and the three touch "buttons" below it). Leave the power-button side, the USB-C cut-out, and the speaker grille open. Leave access to the bottom reset button. Leave room for the rear mic (do not seal the back airtight). A friction or snap cradle is simplest. The four back corner screws could also be used to bolt the Core2 to a printed plate, but measure their thread and spacing from the STL or a caliper first: neither is documented.
 
+### Reference cradle: the "S3底座" STLs (local files) **[measured]**
+
+The user has a MakerWorld download, `S3底座_stls` ("S3 base"), in their Downloads folder (not committed: license unknown). There are two binary STLs, `obj_1_(未保存).stl` and `obj_2_(未保存).stl` ("未保存" = "unsaved"). I measured them with a small script (bounding box, signed volume, cross-sections at 10/50/90 % height) and rendered them. The files contain no link to model 3294378. "S3" most likely means the CoreS3, which has the same 54 x 54 mm footprint as the Core2.
+
+| | obj_1 | obj_2 |
+|---|---|---|
+| Triangles | 3,568 | 3,568 (same profile) |
+| Bounding box | 77.7 x 71.8 x **30.0** mm | 77.7 x 71.8 x **5.0** mm |
+| Volume | 33.1 cm³ | 6.0 cm³ |
+| Likely use | Sleeve around the whole device | Thin ring / test-fit piece |
+
+The cross-section is the same at every height:
+
+- **Opening 54.0 x 54.0 mm**, walls **3.0 mm**, outer frame 60.0 x 60.0 mm with rounded corners. That is the Core2/CoreS3 footprint with **zero clearance**: a tight press fit. For our own cradle, use 0.2–0.3 mm per side (see below).
+- **Side clips:** one hook-shaped lug on each of the left and right sides, 5.0 mm thick, with a **3.85 mm slot** between hook and wall (outer width 77.7 mm in total).
+- **Back tabs:** four tabs about 11.8 mm long on one edge (total depth 71.8 mm).
+- The clips and tabs probably fasten this frame into a larger robot body that is **not** in the download.
+- **No cut-outs:** the 30 mm sleeve has plain walls, so on a Core2 it would cover the side ports and buttons.
+
+Use in this project **[inference]**: a proven pattern for the cradle (square frame, 3 mm walls, clips into a separate body). For the Claude version, the back plate gets matching slots, or we model our own cradle with the same layout plus cut-outs.
+
+### Required cut-outs for the cradle
+
+Any cradle (our own, or one modelled on the frame above) **must** have openings for:
+
+- **USB-C port:** at least 12 x 7 mm for common plugs, plus a cable channel through or behind the back plate.
+- **Power button** (left side) and **reset button** (bottom): openings large enough for a finger or a pin.
+- Also recommended: the speaker grille, microSD slot and Grove port if used. Do not seal the back airtight (rear mic).
+
+Take the exact positions from the official Core2 STL (above), not from the drawing, and check them with a test print of the cradle alone.
+
 ## 3. CAD tooling Claude can drive
 
 How each kind plugs in (official Claude Code docs) **[source]**:
@@ -92,6 +123,18 @@ Notes **[inference]**:
 - **Claude Platform docs:** the "Link your Claude organization" button page publishes `claude-logo.svg` (24 x 24 viewBox, one path, fill `#D97757`) ([link-button](https://platform.claude.com/docs/en/manage-claude/oauth-apps/linked-billing/link-button)). Its use is tied to Linked Billing: "Customer may use the names and marks that Anthropic provides for Linked Billing … solely to enable Users to establish and manage Links" ([Linked Billing Beta Terms §9](https://www.anthropic.com/legal/linked-billing-terms)). So it is a convenient vector to *study*, but that grant does not cover a print.
 - **[measured]** That docs path is one closed polygon of 158 vertices (one small curve), spanning 24 x 24 units. Its innermost vertices lie only **~2.5 units from the centre (12,12)**, so the solid hub is ~5/24 ≈ **21 % of the overall width**. The rays are irregular in length and taper.
 
+### Making it look like the Claude logo
+
+Three ways to get the spark shape, best first **[inference]**:
+
+1. **Import the official SVG** (`Claude Spark - Clay.svg` from the press kit, above) straight into the CAD code: build123d `import_svg` or OpenSCAD `import("spark.svg")` + `linear_extrude`. That gives the exact outline, which can be scaled and given a thickness, chamfer or rounded top. It is the most accurate option and is easy to change. Same trademark caveat as below: fine for a private print, don't publish it.
+2. **Use an existing MakerWorld logo model as a visual reference.** Web searches (2026-12-13) found fan-made Claude-themed models: a **Claude sunburst coin** (parametric, embossed logo, NFC cavity) and a **Claude-logo extruder wheel** for A1-series printers. Most of the rest are Clawd mascot models (e.g. [2556712 "Claude Code Mascot"](https://makerworld.com/ru/models/2556712-claude-code-mascot-double-sided-expression-multi-p)), which use the mascot, not the logo. The search snippets did not say which model IDs belong to the coin and the wheel. Candidates from the results: [3038973](https://makerworld.com/en/models/3038973), [2886752](https://makerworld.com/models/2886752), [2827948](https://makerworld.com/models/2827948), [2864883](https://makerworld.com/models/2864883). **[unverified]**: MakerWorld blocks automated fetching, so open them in a browser. Caveats:
+   - These are fan uploads, so they carry the same trademark issue as the official mark. At least one Claude listing bans sharing or redistributing the files *or prints*. Read each model's license before reusing anything.
+   - A downloaded STL is a mesh. Changing it (thicker plate, cradle pocket) is much harder than changing an SVG outline. These models are mainly useful to see how others gave the spark depth (bevels, layered rays, two colours).
+3. **Draw a generic starburst** (own parametric rays, not traced from Anthropic's SVG). This is the only version that is safe to publish. It looks similar but is not the mark.
+
+No ready-made spark STL turned up on Printables, Thingiverse or Cults in a quick search either. The "Spark" logo models there belong to other brands.
+
 ### Trademark terms **[source]**
 
 [Anthropic Trademark Guidelines](https://assets.claude.com/f7874b435aabdaee5f836e888b4439b9b56a934b.pdf), "Effective—Aug 1, 2024" (linked from [anthropic.com/legal](https://www.anthropic.com/legal)). They cover "our names, logos, brand elements, and anything we use to identify our goods and services". Verbatim:
@@ -106,6 +149,8 @@ What the guidelines do **not** say: they have **no** section on personal use, fa
 ## 5. Recommendation
 
 ### Simplest workable path
+
+> **Status (2026-12-13): set up.** `.mcp.json` pins `build123d-mcp@0.3.92` (smoke test passed on this PC). The skill is in `.claude/skills/core2-enclosure/`, with the official Core2 unit STL cut down to the unit. The logo SVG and its point list are in the gitignored `hardware/enclosure/private/`. A test plate (200 mm spark, 8 mm thick) built as a valid solid. Server limits found in the source: file paths must be under the repo or temp, `execute` cannot `open()` files, and `import_cad_file` takes STEP/STL/3MF only (no SVG).
 
 1. **Add `build123d-mcp` at project scope** (needs only `uv`, already on this PC at `~\.local\bin\uv`; CI-tested on Windows). It gives Claude an incremental build → render PNG → measure → export loop, with images it can see. PowerShell, from the repo root:
 
@@ -139,4 +184,6 @@ What the guidelines do **not** say: they have **no** section on personal use, fa
 
 - Read MakerWorld 3294378 by hand if you still want its specifics or license (blocked to automation).
 - Measure the Core2's back screw size and spacing, and its USB-C/button offsets, from the official STL before finalising cut-outs.
+- Open the MakerWorld logo candidates (section 4) in a browser to confirm which is the coin and the extruder wheel, and check their licenses.
+- Decide whether to reuse the S3 frame's clip layout (section 2) or model a fresh cradle with the USB-C and button cut-outs.
 - Decide the logo question (private only vs. a generic starburst you can publish) before anything goes on MakerWorld.
