@@ -4,6 +4,7 @@ the 1-token message-header probe (collector.ClaudeCollector) as fallback.
 Every source exposes `fetch_usage() -> (data_dict | None, retry_seconds)`, the
 shape AccountPoller already consumes. The OAuth token is never refreshed here.
 """
+import json
 import logging
 import os
 import time
@@ -36,7 +37,6 @@ def schema_sample(body, limit=SAMPLE_LIMIT):
         if isinstance(v, list):
             return [outline(v[0], depth + 1)] if v else []
         return type(v).__name__
-    import json
     try:
         text = json.dumps(outline(body), sort_keys=True)
     except (TypeError, ValueError):
@@ -79,14 +79,6 @@ class SourceHealth:
     def hs(self):
         """Wire value for /api/status."""
         return {"ok": "ok", "degraded": "deg", "down": "down"}.get(self.state)
-
-    def describe(self):
-        if self.state is None:
-            return "unknown"
-        text = f"{self.state}, source {self.source or '-'}"
-        if self.last_failure_class and self.state != "ok":
-            text += f", {self.last_failure_class}"
-        return text
 
 
 def _percent(window):
@@ -241,12 +233,13 @@ class _Source:
         data, wait = primary.fetch_usage()
         failure = getattr(primary, "last_failure", None)
         primary_class = getattr(primary, "last_failure_class", None) or ("network" if failure else None)
+        if (primary_class == "schema_changed" and data is None
+                and sel.health.last_failure_class != "schema_changed"):
+            logging.warning(f"Usage endpoint schema changed; structure sample: "
+                            f"{getattr(primary, 'schema_sample', None)}")
         if data is not None or failure is None or sel.mode == "oauth":
             sel._record("oauth", data, primary_class)
             return data, wait
-        if primary_class == "schema_changed" and sel.health.last_failure_class != "schema_changed":
-            logging.warning(f"Usage endpoint schema changed; structure sample: "
-                            f"{getattr(primary, 'schema_sample', None)}")
         logging.info("Falling back to message-header usage source.")
         data, wait, ran = sel.fetch_message(self.token)
         sel._record("msg", data, None if ran else primary_class, primary_class=primary_class)
