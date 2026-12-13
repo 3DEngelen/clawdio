@@ -5,11 +5,13 @@ the flat daemon-core modules directly) and to MainWindow for show/raise.
 
 import os
 
-from PyQt6.QtGui import QAction, QActionGroup, QIcon
+from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from gui import i18n
 from gui import paths as gui_paths
+from gui import status as gui_status
 from gui.controller import DaemonController
 
 ICON_ICO = gui_paths.icon_path()
@@ -39,16 +41,40 @@ def _load_icon():
     return QIcon()
 
 
+_DOT_COLORS = {"green": "#3fb950", "amber": "#e3a008", "grey": "#8b949e"}
+_ICON_SIZE = 64
+
+
+def _icon_with_dot(base, color_name):
+    """The base icon with a small status dot in its bottom-right corner."""
+    pixmap = base.pixmap(_ICON_SIZE, _ICON_SIZE)
+    if pixmap.isNull():
+        pixmap = QPixmap(_ICON_SIZE, _ICON_SIZE)
+        pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    d = pixmap.width() * 0.42
+    rect = QRectF(pixmap.width() - d, pixmap.height() - d, d, d)
+    painter.setBrush(QColor(_DOT_COLORS[color_name]))
+    painter.setPen(QColor("#0d1117"))
+    painter.drawEllipse(rect)
+    painter.end()
+    return QIcon(pixmap)
+
+
 class TrayIcon(QSystemTrayIcon):
     def __init__(self, controller: DaemonController, main_window, app: QApplication, parent=None):
-        super().__init__(_load_icon(), parent)
+        self._base_icon = _load_icon()
+        super().__init__(_icon_with_dot(self._base_icon, "grey"), parent)
         self.controller = controller
         self.main_window = main_window
         self.app = app
 
         # Last known state, kept so the tooltip can be re-rendered on a
         # language switch without waiting for the next poll tick.
-        self._last_activity = None
+        self._last_state = {}
+        self._connected = False
+        self._dot = None
 
         menu = QMenu()
 
@@ -90,7 +116,6 @@ class TrayIcon(QSystemTrayIcon):
 
     # ------------------------------------------------------------------
     def retranslate_ui(self):
-        self.setToolTip(i18n.tr("tray.tooltip.default"))
         self._open_action.setText(i18n.tr("tray.open"))
         self._mode_menu.setTitle(i18n.tr("tray.mode_menu"))
         for mode_key, action in self._mode_actions.items():
@@ -100,13 +125,11 @@ class TrayIcon(QSystemTrayIcon):
         self._refresh_tooltip()
 
     def _refresh_tooltip(self):
-        label = _mode_label(self.controller.current_mode)
-        if self._last_activity is None:
-            self.setToolTip(i18n.tr("tray.tooltip.with_mode", mode=label))
-        else:
-            self.setToolTip(
-                i18n.tr("tray.tooltip.with_mode_activity", mode=label, activity=self._last_activity)
-            )
+        self.setToolTip(gui_status.tooltip(self._last_state, self._connected))
+        dot = gui_status.dot_color(self._connected, self._last_state.get("hs"))
+        if dot != self._dot:
+            self._dot = dot
+            self.setIcon(_icon_with_dot(self._base_icon, dot))
 
     def _on_activated(self, reason):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger,
@@ -133,7 +156,8 @@ class TrayIcon(QSystemTrayIcon):
         self._refresh_tooltip()
 
     def _on_state_changed(self, state):
-        self._last_activity = state.get("act") or state.get("dbg_state") or "idle"
+        self._last_state = state
+        self._connected = bool(state.get("device_connected"))
         self._refresh_tooltip()
 
     def _quit(self):
