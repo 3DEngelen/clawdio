@@ -20,6 +20,7 @@ static uint32_t    _state_enter_ms = 0;
 static uint32_t    _idle_counter_ms = 0;
 static bool        _escalation_fired = false;
 static bool        _debug_override = false;
+static volatile bool _swap_requested = false;  // set by the display task (touch swap), consumed by evaluate()
 static volatile bool _wake_requested = false;  // set by the display task (touch), consumed by evaluate()
 static uint8_t     _consecutive_errors = 0;
 static bool        _woke_up_recently = false;
@@ -198,6 +199,16 @@ bool StateMachine::evaluate() {
     if (_debug_override) return false;
 
     uint32_t now = millis();
+    // After an account swap a per-account problem screen (login required,
+    // rate limited, error) belongs to the account no longer displayed: skip
+    // its 5 s hold so this pass re-evaluates straight away. Done here, in the
+    // logic task, because _state_enter_ms is only ever written by it.
+    if (_swap_requested) {
+        _swap_requested = false;
+        if (_current_state == STATE_LOGIN_REQUIRED || _current_state == STATE_RATE_LIMITED || _current_state == STATE_ERROR) {
+            _state_enter_ms = now - 5001;
+        }
+    }
     uint32_t in_state_ms = now - _state_enter_ms;
     app_state_t next = _current_state;
     
@@ -592,10 +603,5 @@ void StateMachine::request_wake() {
 }
 
 void StateMachine::on_account_swap() {
-    // A per-account problem screen holds for 5 s before leaving. After a swap
-    // the problem belongs to the account that is no longer displayed, so let
-    // the next update re-evaluate straight away instead of looking stuck.
-    if (_current_state == STATE_LOGIN_REQUIRED || _current_state == STATE_RATE_LIMITED || _current_state == STATE_ERROR) {
-        _state_enter_ms = millis() - 5001;
-    }
+    _swap_requested = true;
 }
