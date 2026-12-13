@@ -1,4 +1,4 @@
-; ---------------------------------------------------------------------------
+﻿; ---------------------------------------------------------------------------
 ; ClawdIO -- Inno Setup installer script
 ;
 ; Builds a per-user (no admin required) installer for the ClawdIO desktop
@@ -88,6 +88,19 @@ ChangesAssociations=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+Name: "dutch"; MessagesFile: "compiler:Languages\Dutch.isl"
+
+[CustomMessages]
+; Project languages: en (default), pt, nl -- same as the app's own i18n.
+english.StartupTask=Start ClawdIO with Windows
+english.StartupGroup=Startup
+english.RunNow=Start ClawdIO now
+brazilianportuguese.StartupTask=Iniciar o ClawdIO com o Windows
+brazilianportuguese.StartupGroup=Inicialização
+brazilianportuguese.RunNow=Iniciar o ClawdIO agora
+dutch.StartupTask=ClawdIO starten met Windows
+dutch.StartupGroup=Opstarten
+dutch.RunNow=ClawdIO nu starten
 
 [Tasks]
 ; Desktop shortcut: opt-in, unchecked by default -- don't force desktop clutter.
@@ -96,7 +109,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; Start-with-Windows: checked by default (Inno Setup tasks are checked by default unless the
 ; "unchecked" flag is given -- no flag needed here), matches the in-app default expectation for a
 ; background daemon companion app that's most useful when it's already running.
-Name: "startupicon"; Description: "Iniciar o ClawdIO com o Windows"; GroupDescription: "Inicializa\u00e7\u00e3o"
+Name: "startupicon"; Description: "{cm:StartupTask}"; GroupDescription: "{cm:StartupGroup}"
 
 [Files]
 ; Pull the entire PyInstaller onedir output into {app}. Using "{#MyDistDir}\*" with recursesubdirs
@@ -127,7 +140,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; window in the user's face (this is a background/tray app). Left unchecked by default: a fresh
 ; install finishing silently into the tray is a reasonable default, and users who want to see it
 ; immediately can tick the box.
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--minimized"; Description: "Iniciar o ClawdIO agora"; \
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--minimized"; Description: "{cm:RunNow}"; \
     Flags: nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
@@ -135,6 +148,16 @@ Filename: "{app}\{#MyAppExeName}"; Parameters: "--minimized"; Description: "Inic
 ; image name; ignore errors (process may not be running).
 Filename: "{cmd}"; Parameters: "/C taskkill /IM ""{#MyAppExeName}"" /F"; Flags: runhidden skipifdoesntexist; \
     RunOnceId: "KillClawdIO"
+
+[Code]
+// The in-app "Start with Windows" switch can create the Run value even when the
+// startup task above was not ticked, so uninsdeletevalue alone can miss it.
+// Always remove it on uninstall.
+procedure CurrentUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'ClawdIO');
+end;
 
 ; ---------------------------------------------------------------------------
 ; Uninstall notes:

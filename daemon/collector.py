@@ -4,6 +4,9 @@ import math
 import logging
 
 USER_AGENT = "clawdio-daemon/0.1"
+# Returned as the wait when a request never reached the server (offline, DNS,
+# timeout). The poller retries these soon instead of climbing the backoff ladder.
+CONNECTION_ERROR_WAIT = 10
 API_URL = "https://api.anthropic.com/v1/messages"
 PAYLOAD = {
     "model": "claude-haiku-4-5-20251001",
@@ -109,4 +112,4 @@ class ClaudeCollector:
             
         except Exception as e:
             logging.error(f"Error fetching usage: {e}")
-            return None, 10
+            return None, CONNECTION_ERROR_WAIT

@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 import os
 
 from credentials import get_claude_token
+from collector import CONNECTION_ERROR_WAIT
 from usage_sources import UsageSourceSelector
 from polling import PollPolicy
 import server
@@ -160,6 +161,10 @@ class AccountPoller:
             # The window-safety gate skipped the billed probe: nothing failed,
             # so wait a moment instead of climbing the backoff ladder.
             self.policy.hold(now, wait_time or 60)
+        elif wait_time == CONNECTION_ERROR_WAIT:
+            # Offline, not rate limited: retry in a minute and do not climb the
+            # ladder, so data resumes soon after the network is back.
+            self.policy.hold(now, 60)
         else:
             self.policy.record_failure(now, wait_time)
         pi = self._poll_interval_now(now)

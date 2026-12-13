@@ -265,3 +265,16 @@ def test_stale_publish_clears_a_previous_token_error():
     p.fetch()  # transient failure after a good fetch -> stale publish
     body = status()
     assert body["st"] is True and not body.get("err")
+
+
+def test_connection_errors_retry_soon_without_climbing_the_ladder():
+    from collector import CONNECTION_ERROR_WAIT
+    server.configure_accounts(["A"])
+    p, clock, calls = clocked([(None, CONNECTION_ERROR_WAIT)] * 5 + [GOOD])
+    for _ in range(5):  # offline for a while
+        assert p.fetch() is False
+        assert p.policy.backoff_until - clock.t <= 60
+        clock.t = p.policy.backoff_until
+    assert p.policy.failures == 0
+    assert p.fetch() is True  # WiFi back: data resumes at the next retry
+    assert len(calls) == 6

@@ -75,10 +75,6 @@ a = Analysis(
         "PyQt6.QtCore",
         "PyQt6.QtGui",
         "PyQt6.QtWidgets",
-        # QtNetwork/QtSvg are frequently pulled in transitively by tray/icon code; include
-        # defensively since they're cheap if unused and easy to miss if actually needed.
-        "PyQt6.QtNetwork",
-        "PyQt6.QtSvg",
         # --- Flask / Werkzeug: PyInstaller's hook sometimes misses these lazy-imported bits ---
         "flask",
         "werkzeug",
@@ -98,12 +94,13 @@ a = Analysis(
         # --- misc runtime deps used by requirements.txt ---
         "dotenv",
         "requests",
-        "rich",
+        "rich",  # imported by expressions.py (ASCII art), so the GUI needs it too
     ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # Not used by the tray app (PIL only builds the icon): keep the bundle small.
+    excludes=["PIL", "tkinter", "PyQt6.QtNetwork", "PyQt6.QtSvg", "pytest"],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
