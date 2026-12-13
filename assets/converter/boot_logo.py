@@ -9,7 +9,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 W, H = 320, 240
-ORANGE = (217, 119, 87)
+ORANGE = (235, 105, 40)
 INK = (24, 20, 18)
 
 # 5x7 blocky pixel font, matches the mascot's squared-off look. Only the

@@ -435,7 +435,21 @@ void DisplayEngine::play_boot_animation() {
                   "boot logo must cover the whole screen");
     Panel::begin_write();
     Panel::set_window(0, 0, CLAWDIO_LOGO_W - 1, CLAWDIO_LOGO_H - 1);
-    Panel::push_pixels(logo_clawdio_data, CLAWDIO_LOGO_W * CLAWDIO_LOGO_H);
+    if (_sprite_front) {
+        // Stage flash rows through the DMA sprite buffer, the same path the
+        // mascot takes (colours are known good there; the plain push from flash
+        // showed the orange as purple on the Core2 panel).
+        const uint32_t rows = (SPRITE_WIDTH * SPRITE_HEIGHT) / CLAWDIO_LOGO_W;
+        for (uint32_t y = 0; y < CLAWDIO_LOGO_H; y += rows) {
+            uint32_t n = (CLAWDIO_LOGO_H - y < rows) ? (CLAWDIO_LOGO_H - y) : rows;
+            memcpy(_sprite_front, logo_clawdio_data + y * CLAWDIO_LOGO_W,
+                   n * CLAWDIO_LOGO_W * sizeof(uint16_t));
+            Panel::push_pixels_dma(_sprite_front, n * CLAWDIO_LOGO_W);
+            Panel::wait_dma();
+        }
+    } else {
+        Panel::push_pixels(logo_clawdio_data, CLAWDIO_LOGO_W * CLAWDIO_LOGO_H);
+    }
     Panel::end_write();
 #else
     // Draw "by:" above the logo
