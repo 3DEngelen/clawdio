@@ -16,8 +16,8 @@ class FakeCollector:
 
 
 class FakeWatcher:
-    def __init__(self, act="idle", det=""):
-        self.act, self.det = act, det
+    def __init__(self, act="idle", det="", last_prompt_at=0):
+        self.act, self.det, self.last_prompt_at = act, det, last_prompt_at
 
     def get_activity(self):
         return self.act
@@ -103,9 +103,124 @@ def test_token_expired_sets_not_ok_for_that_account():
     assert status()["a2"]["ok"] is False
 
 
+class Clock:
+    def __init__(self, t=1_800_000_000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def clocked(results, watcher=None, clock=None, factory=None):
+    """Poller whose collector returns each of `results` in turn (last repeats)."""
+    clock = clock or Clock()
+    seq = list(results)
+    calls = []
+
+    def collector_factory(t):
+        class C:
+            def fetch_usage(self_inner):
+                calls.append(clock.t)
+                return seq.pop(0) if len(seq) > 1 else seq[0]
+        return C()
+
+    p = daemon.AccountPoller(
+        Account(label="x"), 0, poll_interval=300, watcher=watcher or FakeWatcher(),
+        token_fn=lambda: "t", collector_factory=factory or collector_factory, clock=clock)
+    return p, clock, calls
+
+
+FAIL = (None, 60)
+
+
+def test_failures_follow_ladder_and_fetch_cannot_bypass_it():
+    server.configure_accounts(["A"])
+    p, clock, calls = clocked([FAIL])
+    delays = []
+    for _ in range(4):
+        assert p.fetch() is False
+        delays.append(p.policy.backoff_until - clock.t)
+        assert p.fetch() is False  # manual refresh inside backoff: no request
+        clock.t = p.policy.backoff_until
+    assert delays == [600, 1200, 1800, 1800]
+    assert len(calls) == 4
+
+
+def test_retry_after_above_300_is_honoured():
+    server.configure_accounts(["A"])
+    p, clock, calls = clocked([({"error": "rate_limit", "wait": 900, "s": 100}, 900)])
+    p.fetch()
+    assert not p.due(clock.t + 899)
+    assert p.due(clock.t + 901)
+    assert p.policy.backoff_until - clock.t == 900
+
+
+def test_success_clears_backoff():
+    server.configure_accounts(["A"])
+    p, clock, _ = clocked([FAIL, GOOD])
+    p.fetch()
+    clock.t = p.policy.backoff_until
+    assert p.fetch() is True
+    assert not p.policy.in_backoff(clock.t) and p.policy.failures == 0
+
+
+def test_cadence_follows_window_state_and_pi_is_truthful():
+    server.configure_accounts(["A"])
+    p, clock, _ = clocked([({"s": 1, "w": 1, "sr": -1, "wr": 100}, 0)])
+    p.fetch()
+    assert status()["pi"] == p.policy.config.idle_interval
+    p, clock, _ = clocked([({"s": 1, "w": 1, "sr": 120, "wr": 100}, 0)])
+    p.fetch()
+    assert status()["pi"] == p.policy.config.active_interval
+
+
+def test_no_window_and_endpoint_down_sends_no_billed_message():
+    from usage_sources import UsageSourceSelector
+
+    class Down:
+        def __init__(self, token): pass
+        last_failure = "hard"
+        def fetch_usage(self): return None, 60
+
+    sent = []
+
+    class Msg:
+        def __init__(self, token): sent.append(1)
+        def fetch_usage(self): return {"s": 1, "w": 1, "sr": 5, "wr": 5}, 0
+
+    server.configure_accounts(["A"])
+    clock = Clock()
+    p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(), token_fn=lambda: "t", clock=clock)
+    p.usage_sources.primary_cls, p.usage_sources.message_cls = Down, Msg
+    p.fetch()                        # unknown window, no prompt: must stay silent
+    clock.t = p.policy.backoff_until
+    p.policy.record_success(clock.t, {"sr": -1})  # known: no window running
+    p.fetch()
+    assert sent == []
+    assert status()["ok"] is False   # no data ever -> error, not a fake reading
+
+
+def test_message_probe_allowed_after_a_prompt():
+    class Down:
+        def __init__(self, token): pass
+        last_failure = "hard"
+        def fetch_usage(self): return None, 60
+
+    class Msg:
+        def __init__(self, token): pass
+        def fetch_usage(self): return {"s": 1, "w": 1, "sr": 5, "wr": 5}, 0
+
+    server.configure_accounts(["A"])
+    clock = Clock()
+    p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(last_prompt_at=clock.t - 30),
+                             token_fn=lambda: "t", clock=clock)
+    p.usage_sources.primary_cls, p.usage_sources.message_cls = Down, Msg
+    assert p.fetch() is True
+
+
 def test_backoff_makes_account_not_due_until_elapsed():
     server.configure_accounts(["A"])
-    p = poller(0, "t", ({"error": "rate_limit", "wait": 200, "s": 100}, 200))
+    p, clock, _ = clocked([({"error": "rate_limit", "wait": 200, "s": 100}, 200)])
     p.fetch()
-    assert not p.due(now=p.last_api_fetch_time + 100)
-    assert p.due(now=p.last_api_fetch_time + 201)
+    assert not p.due(clock.t + 599)
+    assert p.due(clock.t + 781)

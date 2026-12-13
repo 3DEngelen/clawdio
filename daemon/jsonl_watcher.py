@@ -81,6 +81,9 @@ class JsonlWatcher:
         self.current_activity = "idle"
         self.current_detail = ""
         self.last_activity_time = 0
+        # Last time this account's session did anything (prompt or reply). A
+        # running Claude Code session means a 5h window is (or was just) open.
+        self.last_prompt_at = 0
         self.lock = threading.Lock()
         self.running = False
         self.thread = None
@@ -214,7 +217,8 @@ class JsonlWatcher:
         # We process the lines to figure out what Claude is doing right now
         with self.lock:
             self.last_activity_time = time.time()
-            
+            self.last_prompt_at = self.last_activity_time
+
             for line in lines:
                 try:
                     obj = json.loads(line)

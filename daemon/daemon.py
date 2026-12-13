@@ -6,6 +6,7 @@ import os
 
 from credentials import get_claude_token
 from usage_sources import UsageSourceSelector
+from polling import PollPolicy
 import server
 import discovery
 from jsonl_watcher import JsonlWatcher
@@ -33,18 +34,23 @@ class AccountPoller:
     touches the other."""
 
     def __init__(self, account, index, poll_interval, watcher,
-                 token_fn=None, collector_factory=None):
+                 token_fn=None, collector_factory=None, clock=time.time, poll_config=None):
         self.account = account
         self.slot = index + 1  # server.update_state(account=...)
-        self.poll_interval = poll_interval
+        self.clock = clock
+        self.policy = PollPolicy(poll_config) if poll_config else PollPolicy()
+        if poll_interval and not poll_config:
+            self.policy.with_active_interval(poll_interval)
         self.watcher = watcher
         self.token_fn = token_fn or (lambda: get_claude_token(account.config_dir))
         # Source state (primary health, fallback skip window) is per account.
         self.usage_sources = UsageSourceSelector()
+        # Window safety: a billed message probe only when it cannot start a 5h window.
+        self.usage_sources.message_gate = lambda: self.policy.message_allowed(
+            self.clock(), self._last_prompt_at())
         self.collector_factory = collector_factory or self.usage_sources.make
         self.last_api_fetch_time = 0
         self.last_valid_data = None
-        self.rate_limit_backoff = 0
         self.last_logged_activity = None
         # In-memory only, scoped to this poller -- see usage_estimator.py for
         # why we don't persist calibration across restarts. Calibrated on
@@ -69,12 +75,23 @@ class AccountPoller:
             logging.info(f"{self._tag}Using JSONL-derived usage estimate (no valid API token): {estimate}")
         return payload
 
+    def _last_prompt_at(self):
+        return getattr(self.watcher, "last_prompt_at", 0) or 0
+
     def due(self, now=None):
-        now = time.time() if now is None else now
-        effective = self.rate_limit_backoff if self.rate_limit_backoff > 0 else self.poll_interval
-        return now - self.last_api_fetch_time >= effective
+        now = self.clock() if now is None else now
+        return self.policy.due(now, self._last_prompt_at())
+
+    def _poll_interval_now(self, now):
+        """Seconds until the next poll is allowed, for the payload's `pi`."""
+        return int(max(0, round(self.policy.next_due(now, self._last_prompt_at()) - now)))
 
     def fetch(self):
+        """One poll. Refuses while backing off, so nothing (a manual refresh
+        included) can bypass the ladder."""
+        if self.policy.in_backoff(self.clock()):
+            logging.info(f"{self._tag}In backoff; not polling.")
+            return False
         token = self.token_fn()
         if not token:
             logging.error(f"{self._tag}No token found. Please run 'claude login'.")
@@ -87,28 +104,30 @@ class AccountPoller:
         logging.info(f"{self._tag}Fetching usage from API...")
         data, wait_time = collector.fetch_usage()
 
-        self.last_api_fetch_time = time.time()
+        now = self.clock()
+        self.last_api_fetch_time = now
+        self.policy.record_attempt(now)
 
         if data:
             # We got data! Even if there's an error, pass the token percentages down
             payload = data.copy()
             payload["ok"] = True
             payload["st"] = False
-            payload["pi"] = self.poll_interval
 
             if data.get("error") == "rate_limit":
-                self.rate_limit_backoff = max(wait_time if wait_time > 0 else 120, 60)
-                logging.warning(f"{self._tag}API Rate limited. Backing off for {self.rate_limit_backoff}s")
+                delay = self.policy.record_failure(now, max(wait_time or 0, data.get("wait") or 0))
+                logging.warning(f"{self._tag}API Rate limited. Backing off for {delay}s")
                 payload["err"] = "rate_limit"
                 if "s" not in payload:
                     self._apply_estimate(payload)
             elif data.get("error") == "token_expired":
-                self.rate_limit_backoff = wait_time if wait_time > 0 else 60
+                # A 401 costs nothing, so wait only briefly for a re-login.
+                self.policy.hold(now, wait_time if wait_time > 0 else 60)
                 payload["ok"] = False
                 payload["err"] = "token_expired"
                 self._apply_estimate(payload)
             else:
-                self.rate_limit_backoff = 0
+                self.policy.record_success(now, data)
                 payload["err"] = None  # Clear any stuck error!
                 payload["src"] = "api"
                 logging.info(f"{self._tag}API Updated: {data}")
@@ -116,15 +135,17 @@ class AccountPoller:
                 # the "real" data point the estimator calibrates against.
                 self.usage_estimator.calibrate(data)
 
+            payload["pi"] = self._poll_interval_now(now)
             self._publish(payload)
             self.last_valid_data = payload
             return True
 
-        self.rate_limit_backoff = wait_time if wait_time > 0 else 60
+        self.policy.record_failure(now, wait_time)
+        pi = self._poll_interval_now(now)
         if self.last_valid_data:
-            self._publish({"st": True, "ok": True})
+            self._publish({"st": True, "ok": True, "pi": pi})
         else:
-            self._publish({"ok": False, "st": False, "err": "api_error"})
+            self._publish({"ok": False, "st": False, "err": "api_error", "pi": pi})
         return False
 
     def push_activity(self):

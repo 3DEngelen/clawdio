@@ -86,7 +86,7 @@ class ClaudeCollector:
                     if wait_sec > 60:
                         payload["s"] = 100
                         payload["sr"] = int((wait_sec + 59) // 60)
-                    return payload, min(wait_sec, 300)
+                    return payload, wait_sec
                 return None, 60
                 
             data = {
@@ -102,7 +102,7 @@ class ClaudeCollector:
                     data["error"] = "rate_limit"
                 # Back off regardless of why we got 429
                 logging.info(f"DEBUG Returning 429 Data: {data}")
-                return data, min(wait_sec, 300)
+                return data, wait_sec
                 
             logging.info(f"DEBUG Returning 200 Data: {data}")
             return data, 0

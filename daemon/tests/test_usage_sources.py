@@ -181,7 +181,8 @@ def test_poller_default_sources_fall_back_and_publish_same_shape(monkeypatch):
 
     server.configure_accounts(["A"])
     patch_get(monkeypatch, Resp(404))
-    p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(), token_fn=lambda: "t")
+    p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(last_prompt_at=time.time() - 30),
+                             token_fn=lambda: "t")
     p.usage_sources.message_cls = Msg
     assert p.fetch() is True
     body = server.app.test_client().get("/api/status").get_json()

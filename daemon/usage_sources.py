@@ -89,7 +89,7 @@ class OAuthUsageSource:
             except ValueError:
                 pass
             logging.warning(f"Usage endpoint rate limited (429). Retry after {wait}s.")
-            return {"error": "rate_limit", "wait": wait}, min(wait, 300)
+            return {"error": "rate_limit", "wait": wait}, wait
         if resp.status_code in (403, 404):
             logging.warning(f"Usage endpoint unavailable (HTTP {resp.status_code}).")
             self.last_failure = "hard"
@@ -117,13 +117,29 @@ class UsageSourceSelector:
         self.primary_cls, self.message_cls = primary_cls, message_cls
         self.primary_skip_until = 0
         self.soft_failures = 0
+        # Returns True when a billed message probe cannot start a 5h window.
+        self.message_gate = lambda: True
+
+    def fetch_message(self, token):
+        if not self.message_gate():
+            logging.info("Skipping message probe: it could start a 5h window.")
+            return None, 60
+        return self.message_cls(token).fetch_usage()
 
     def make(self, token):
         if self.mode == "message":
-            return self.message_cls(token)
+            return _MessageSource(self, token)
         if self.mode == "oauth":
             return self.primary_cls(token)
         return _AutoSource(self, token)
+
+
+class _MessageSource:
+    def __init__(self, sel, token):
+        self.sel, self.token = sel, token
+
+    def fetch_usage(self):
+        return self.sel.fetch_message(self.token)
 
 
 class _AutoSource:
@@ -145,4 +161,4 @@ class _AutoSource:
                 sel.soft_failures = 0
                 logging.warning("Usage endpoint failing; using message headers for a while.")
             logging.info("Falling back to message-header usage source.")
-        return sel.message_cls(self.token).fetch_usage()
+        return sel.fetch_message(self.token)
