@@ -1,6 +1,6 @@
 #pragma once
 // Compile-time multilanguage support. Languages are chosen per board with the
-// CLAWDIO_LANGS build flag in platformio.ini (English is always compiled in
+// CLAWDIO_LANG_<CODE> build flags in platformio.ini (English is always compiled in
 // and is the default and the fallback for missing keys).
 #include "i18n_ids.h"
 #include "i18n_core.h"

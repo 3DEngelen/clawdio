@@ -1,14 +1,22 @@
 #include "i18n.h"
 #include "../state/app_state.h"
 
-// CLAWDIO_LANGS is a list of X(code) tokens set in platformio.ini, e.g.
-//   -DCLAWDIO_LANGS="X(pt) X(nl)"
-// English is implicit. Each X(code) needs a src/i18n/lang_<code>.cpp that
-// defines i18n_lookup_<code>(). Language files that are not listed are never
-// referenced, so the linker drops their tables.
-#ifndef CLAWDIO_LANGS
-#define CLAWDIO_LANGS
+// platformio.ini sets one -DCLAWDIO_LANG_<CODE> flag per language besides
+// English (flags carry no parentheses: sh on Linux CI rejects them). They are
+// turned into the X(code) list below. English is implicit. Each language needs
+// a src/i18n/lang_<code>.cpp that defines i18n_lookup_<code>(). Languages that
+// are not listed are never referenced, so the linker drops their tables.
+#ifdef CLAWDIO_LANG_PT
+#define CLAWDIO_LANGS_PT X(pt)
+#else
+#define CLAWDIO_LANGS_PT
 #endif
+#ifdef CLAWDIO_LANG_NL
+#define CLAWDIO_LANGS_NL X(nl)
+#else
+#define CLAWDIO_LANGS_NL
+#endif
+#define CLAWDIO_LANGS CLAWDIO_LANGS_PT CLAWDIO_LANGS_NL
 
 #define X(code) const char* i18n_lookup_##code(uint8_t id);
 X(en)
