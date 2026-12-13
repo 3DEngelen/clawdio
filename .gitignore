@@ -17,3 +17,7 @@ src/config/secrets.h
 
 # uv virtualenv (daemon)
 daemon/.venv/
+
+# CAD: private logo-derived files (Anthropic trademark, never commit/publish)
+hardware/enclosure/private/
+.claude/worktrees/
