@@ -320,6 +320,7 @@ static void _render_header() {
 // out and clears the whole screen (no leftovers from the other account);
 // label and pulse changes only repaint the strip. Display task only.
 static void _sync_header() {
+    Accounts::Guard guard;  // slot labels are rewritten by the poll task
     const uint8_t count = Accounts::count();
     const uint8_t disp  = Accounts::displayed();
     if (count != _hdr_count || disp != _hdr_disp) {

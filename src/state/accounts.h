@@ -33,7 +33,23 @@ typedef struct {
 
 namespace Accounts {
 
-    // Mutable slot for the parser to fill (index 0 or 1).
+    // The slots, the displayed index and g_app_data's bound copy are written
+    // by the poll task (parser) and by the display task (touch swap) and read
+    // by both. One recursive mutex guards them: every function below takes it
+    // itself, and a caller that needs several steps to be atomic (the parser:
+    // fill slots, bind, publish; the header reading a label) holds a Guard
+    // across them. Never block while holding it.
+    void lock();
+    void unlock();
+    struct Guard {
+        Guard()  { lock(); }
+        ~Guard() { unlock(); }
+        Guard(const Guard&) = delete;
+        Guard& operator=(const Guard&) = delete;
+    };
+
+    // Mutable slot for the parser to fill (index 0 or 1). The reference is
+    // only safe to use while holding a Guard.
     account_t& slot(uint8_t index);
 
     // Number of accounts the daemon is serving (1 or 2). Shrinking to 1

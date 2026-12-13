@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
 // =============================================================
 // Accounts Implementation
 // =============================================================
@@ -14,6 +17,13 @@ static account_t _slots[ACCOUNT_MAX];
 static uint8_t   _count = 1;
 static uint8_t   _displayed = 0;
 static bool      _link_ok = false;
+
+static SemaphoreHandle_t _mutex() {
+    static SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
+    return m;
+}
+void Accounts::lock()   { xSemaphoreTakeRecursive(_mutex(), portMAX_DELAY); }
+void Accounts::unlock() { xSemaphoreGiveRecursive(_mutex()); }
 
 static bool _is_login_error(const char *err) {
     return strcmp(err, "token_expired") == 0 || strcmp(err, "no_token") == 0;
@@ -24,14 +34,16 @@ account_t& Accounts::slot(uint8_t index) {
 }
 
 void Accounts::set_count(uint8_t n) {
+    Guard g;
     _count = (n >= 2) ? 2 : 1;
     if (_displayed >= _count) _displayed = 0;
 }
 
-uint8_t Accounts::count()     { return _count; }
-uint8_t Accounts::displayed() { return _displayed; }
+uint8_t Accounts::count()     { Guard g; return _count; }
+uint8_t Accounts::displayed() { Guard g; return _displayed; }
 
 void Accounts::set_link_ok(bool ok) {
+    Guard g;
     _link_ok = ok;
     // Without a live daemon nobody is "working": a stale THINKING on the
     // hidden account must not keep the device awake forever.
@@ -41,6 +53,7 @@ void Accounts::set_link_ok(bool ok) {
 }
 
 void Accounts::bind() {
+    Guard g;
     const account_t &a = _slots[_displayed];
     token_data_t &t = g_app_data.tokens;
     t.session_pct       = a.session_pct;
@@ -58,6 +71,7 @@ void Accounts::bind() {
 }
 
 void Accounts::publish() {
+    Guard g;
     const token_data_t &t = g_app_data.tokens;
 
     // Feed raw session+weekly telemetry to the display engine - it alone
@@ -91,6 +105,7 @@ void Accounts::publish() {
 }
 
 bool Accounts::select(uint8_t index) {
+    Guard g;
     if (index >= _count || index == _displayed) return false;
     _displayed = index;
     if (_link_ok) {
@@ -101,6 +116,7 @@ bool Accounts::select(uint8_t index) {
 }
 
 activity_t Accounts::hidden_activity() {
+    Guard g;
     if (_count < 2) return ACTIVITY_IDLE;
     // Only real work counts. A logged-out or erroring hidden account is a
     // problem, not activity, and must not keep the device awake.
@@ -117,6 +133,7 @@ activity_t Accounts::hidden_activity() {
 }
 
 bool Accounts::hidden_needs_attention() {
+    Guard g;
     if (_count < 2) return false;
     const account_t &a = _slots[1 - _displayed];
     switch (a.activity) {

@@ -195,6 +195,10 @@ bool ApiClient::fetch_status() {
     // Optional second account: "lbl" on the flat fields (account 1) and a
     // nested "a2" object. No "a2" means one account and nothing else changes.
     JsonObjectConst a2 = doc["a2"].as<JsonObjectConst>();
+    // Slots, bind and publish form one step: a touch swap from the display
+    // task must not see (or bind) half-updated slots. Held to the end of the
+    // function; nothing below blocks.
+    Accounts::Guard accounts_guard;
     Accounts::set_count(a2.isNull() ? 1 : 2);
     _read_account(0, doc.as<JsonObjectConst>());
     if (!a2.isNull()) _read_account(1, a2);
