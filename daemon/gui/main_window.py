@@ -717,7 +717,7 @@ class CustomPage(QWidget):
 # ------------------------------------------------------------------
 class SettingsPage(QWidget):
     # (language code, i18n key for its own display name)
-    _LANGUAGE_OPTIONS = [("pt", "settings.language.pt"), ("en", "settings.language.en")]
+    _LANGUAGE_OPTIONS = [("en", "settings.language.en"), ("pt", "settings.language.pt"), ("nl", "settings.language.nl")]
 
     def __init__(self, controller: DaemonController, main_window, parent=None):
         super().__init__(parent)

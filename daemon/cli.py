@@ -1,19 +1,21 @@
 """
-ClawdIO — painel de controle interativo do daemon.
+ClawdIO - interactive control panel for the daemon.
 
-Três modos:
-  1) Automático     — o daemon.py de sempre (JSONL local + polling real da API Anthropic).
-  2) Galeria         — navegue por todas as 22 expressões do mascote e envie qualquer uma pro
-                        dispositivo na hora ('e'). Todas são forçáveis, sem exceção — o firmware
-                        tem um hook de debug-override que trava o estado escolhido e some com o
-                        velocímetro/porcentagem/timer, deixando só o mascote em tela.
-  3) Personalizado    — trave uma única expressão, ou monte um loop configurável entre várias.
+Three modes:
+  1) Automatic   - the usual daemon.py (local JSONL + real Anthropic API polling).
+  2) Gallery     - browse all 22 mascot expressions and send any of them to the
+                   device right away ('e'). All of them can be forced, no exceptions -
+                   the firmware has a debug-override hook that locks the chosen state
+                   and hides the gauge/percentage/timer, leaving only the mascot.
+  3) Custom      - pin a single expression, or build a configurable loop of several.
 
-Uma expressão forçada fica travada até você mandar 'a'/"Destravar" ou voltar
-ao Modo Automático — igual um enfeite de mesa que você decide quando trocar.
+A forced expression stays locked until you send 'a'/"Unlock" or go back to
+Automatic Mode - like a desk ornament you decide when to change.
 
-O servidor HTTP (/api/status) e a descoberta UDP ficam de pé o tempo todo,
-independente do modo — só muda quem está alimentando o estado compartilhado.
+The HTTP server (/api/status) and UDP discovery stay up the whole time,
+regardless of mode - only what feeds the shared state changes.
+
+The CLI is English only; the GUI (gui/i18n.py) is translated.
 """
 
 import os
@@ -31,7 +33,7 @@ try:
     from rich.prompt import Prompt, IntPrompt
     from rich import box
 except ImportError:
-    print("Falta a dependência 'rich'. Rode: pip install -r requirements.txt")
+    print("Missing dependency 'rich'. Run: pip install -r requirements.txt")
     sys.exit(1)
 
 from dotenv import load_dotenv
@@ -60,10 +62,10 @@ def _clear():
 
 def _header(subtitle, port):
     info = (
-        f"[dim]Servidor:[/dim] http://{LOCAL_IP}:{port}/api/status"
-        f"   [dim]Descoberta UDP:[/dim] porta 52944"
+        f"[dim]Server:[/dim] http://{LOCAL_IP}:{port}/api/status"
+        f"   [dim]UDP discovery:[/dim] port 52944"
     )
-    console.print(Panel(Align.center(info), title=f"[bold]ClawdIO — {subtitle}[/bold]",
+    console.print(Panel(Align.center(info), title=f"[bold]ClawdIO - {subtitle}[/bold]",
                          border_style="blue", box=box.ROUNDED))
     console.print()
 
@@ -86,9 +88,9 @@ def _art_panel(expr, index=None, total=None):
 def run_automatic_mode(port):
     _unlock()  # release any expression forced from the gallery/custom modes
     _clear()
-    _header("Modo Automático", port)
-    console.print("[green]Rodando com uso real: atividade local (JSONL) + polling da API Anthropic.[/green]")
-    console.print("[dim]Ctrl+C para voltar ao menu.[/dim]\n")
+    _header("Automatic Mode", port)
+    console.print("[green]Running on real usage: local activity (JSONL) + Anthropic API polling.[/green]")
+    console.print("[dim]Ctrl+C to go back to the menu.[/dim]\n")
 
     poll_interval = int(os.environ.get("CLAWDIO_POLL_INTERVAL", "300"))
     accounts = load_accounts()  # CLAWDIO_ACCOUNTS="Label=dir;Label2=dir2" (max 2)
@@ -106,15 +108,15 @@ def gallery_mode(port):
     total = len(EXPRESSIONS)
     while True:
         _clear()
-        _header("Galeria de Expressões", port)
+        _header("Expression Gallery", port)
         expr = EXPRESSIONS[idx]
         console.print(Align.center(_art_panel(expr, idx + 1, total)))
         console.print()
-        console.print(Align.center(f"[dim]Normalmente: {expr['flavor']}[/dim]"))
+        console.print(Align.center(f"[dim]Normally: {expr['flavor']}[/dim]"))
         console.print()
         console.print(Align.center(
-            "[bold]n[/bold]=próxima  [bold]p[/bold]=anterior  [bold]e[/bold]=enviar  [bold]a[/bold]=automático  "
-            "[bold]q[/bold]=voltar  (ou digite um número da lista)"
+            "[bold]n[/bold]=next  [bold]p[/bold]=previous  [bold]e[/bold]=send  [bold]a[/bold]=automatic  "
+            "[bold]q[/bold]=back  (or type a number from the list)"
         ))
         cmd = Prompt.ask(">", default="n").strip().lower()
         if cmd == "q":
@@ -125,11 +127,11 @@ def gallery_mode(port):
             idx = (idx - 1) % total
         elif cmd == "e":
             _send_expression(expr)
-            console.print(f"[green]Enviado ao dispositivo:[/green] {expr['label']}")
+            console.print(f"[green]Sent to the device:[/green] {expr['label']}")
             time.sleep(1)
         elif cmd == "a":
             _unlock()
-            console.print("[green]Destravado — o dispositivo voltou a reagir sozinho.[/green]")
+            console.print("[green]Unlocked - the device is reacting on its own again.[/green]")
             time.sleep(1.2)
         elif cmd.isdigit():
             i = int(cmd) - 1
@@ -141,51 +143,51 @@ def _pick_expression_table(port, title):
     _header(title, port)
     table = Table(box=box.SIMPLE)
     table.add_column("#", style="bold cyan")
-    table.add_column("Expressão")
+    table.add_column("Expression")
     for i, e in enumerate(EXPRESSIONS, 1):
         table.add_row(str(i), e["label"])
     console.print(table)
     return EXPRESSIONS
 
 def fix_single_expression(port):
-    choices = _pick_expression_table(port, "Fixar uma Expressão")
-    choice = Prompt.ask("Escolha o número (ou [bold]q[/bold] para voltar)", default="q")
+    choices = _pick_expression_table(port, "Pin an Expression")
+    choice = Prompt.ask("Pick a number (or [bold]q[/bold] to go back)", default="q")
     if choice.strip().lower() == "q":
         return
     if not choice.isdigit() or not (1 <= int(choice) <= len(choices)):
-        console.print("[red]Número inválido.[/red]")
+        console.print("[red]Invalid number.[/red]")
         time.sleep(1.2)
         return
     expr = choices[int(choice) - 1]
     _send_expression(expr)
     _clear()
-    _header("Expressão Fixada", port)
+    _header("Expression Pinned", port)
     console.print(Align.center(_art_panel(expr)))
     console.print()
-    console.print(Align.center(f"[green]OK - \"{expr['label']}\" fixada no dispositivo.[/green]"))
-    console.print(Align.center("[dim]Ela fica assim até você escolher outro modo.[/dim]"))
-    Prompt.ask("\n[dim]Enter para voltar ao menu[/dim]", default="")
+    console.print(Align.center(f"[green]OK - \"{expr['label']}\" pinned on the device.[/green]"))
+    console.print(Align.center("[dim]It stays like this until you pick another mode.[/dim]"))
+    Prompt.ask("\n[dim]Press Enter to go back to the menu[/dim]", default="")
 
 def configurable_loop(port):
-    choices = _pick_expression_table(port, "Montar um Loop")
-    seq_raw = Prompt.ask("Sequência (números separados por vírgula, ex: 2,5,1)")
+    choices = _pick_expression_table(port, "Build a Loop")
+    seq_raw = Prompt.ask("Sequence (comma-separated numbers, e.g. 2,5,1)")
     try:
         picks = [int(x.strip()) - 1 for x in seq_raw.split(",") if x.strip()]
         sequence = [choices[i] for i in picks if 0 <= i < len(choices)]
     except ValueError:
         sequence = []
     if not sequence:
-        console.print("[red]Nenhuma expressão válida selecionada.[/red]")
+        console.print("[red]No valid expression selected.[/red]")
         time.sleep(1.5)
         return
 
-    interval = IntPrompt.ask("Intervalo entre trocas (segundos)", default=5)
+    interval = IntPrompt.ask("Interval between switches (seconds)", default=5)
     if interval < 3:
-        console.print("[yellow]Aviso:[/yellow] o dispositivo consulta o servidor a cada 2-5s "
-                       "(mais devagar dormindo) — intervalos menores podem pular expressões.")
+        console.print("[yellow]Warning:[/yellow] the device polls the server every 2-5s "
+                       "(slower while sleeping) - shorter intervals may skip expressions.")
         time.sleep(2)
 
-    console.print("\n[dim]Loop rodando — Ctrl+C para voltar ao menu.[/dim]")
+    console.print("\n[dim]Loop running - Ctrl+C to go back to the menu.[/dim]")
     time.sleep(1)
     step = 0
     try:
@@ -197,7 +199,7 @@ def configurable_loop(port):
                 while True:
                     elapsed = time.time() - start
                     remaining = max(0.0, interval - elapsed)
-                    status = Text(f"{expr['label']}  - próxima em {remaining:0.1f}s", style="bold")
+                    status = Text(f"{expr['label']}  - next in {remaining:0.1f}s", style="bold")
                     body = Group(expr["art"], Text(""), status)
                     live.update(Panel(body, title=f"Loop ({step % len(sequence) + 1}/{len(sequence)})",
                                        border_style="magenta", box=box.ROUNDED, width=34))
@@ -211,21 +213,21 @@ def configurable_loop(port):
 def custom_menu(port):
     while True:
         _clear()
-        _header("Modo Personalizado", port)
+        _header("Custom Mode", port)
         table = Table(show_header=False, box=box.SIMPLE)
-        table.add_row("[bold cyan]1[/bold cyan]", "Fixar uma única expressão")
-        table.add_row("[bold cyan]2[/bold cyan]", "Montar um loop configurável")
-        table.add_row("[bold cyan]3[/bold cyan]", "Destravar (voltar ao automático)")
-        table.add_row("[bold cyan]0[/bold cyan]", "Voltar")
+        table.add_row("[bold cyan]1[/bold cyan]", "Pin a single expression")
+        table.add_row("[bold cyan]2[/bold cyan]", "Build a configurable loop")
+        table.add_row("[bold cyan]3[/bold cyan]", "Unlock (back to automatic)")
+        table.add_row("[bold cyan]0[/bold cyan]", "Back")
         console.print(table)
-        choice = Prompt.ask("Escolha", choices=["0", "1", "2", "3"], default="0", show_choices=False)
+        choice = Prompt.ask("Choose", choices=["0", "1", "2", "3"], default="0", show_choices=False)
         if choice == "1":
             fix_single_expression(port)
         elif choice == "2":
             configurable_loop(port)
         elif choice == "3":
             _unlock()
-            console.print("[green]Destravado — o dispositivo voltou a reagir sozinho.[/green]")
+            console.print("[green]Unlocked - the device is reacting on its own again.[/green]")
             time.sleep(1.2)
         else:
             return
@@ -233,14 +235,14 @@ def custom_menu(port):
 def main_menu(port):
     while True:
         _clear()
-        _header("Menu Principal", port)
+        _header("Main Menu", port)
         table = Table(show_header=False, box=box.SIMPLE, padding=(0, 2))
-        table.add_row("[bold cyan]1[/bold cyan]", "Modo Automático", "uso real (JSONL + API Anthropic)")
-        table.add_row("[bold cyan]2[/bold cyan]", "Galeria de Expressões", "navegue e teste cada uma no dispositivo")
-        table.add_row("[bold cyan]3[/bold cyan]", "Modo Personalizado", "trave 1 expressão ou monte um loop")
-        table.add_row("[bold cyan]0[/bold cyan]", "Sair", "")
+        table.add_row("[bold cyan]1[/bold cyan]", "Automatic Mode", "real usage (JSONL + Anthropic API)")
+        table.add_row("[bold cyan]2[/bold cyan]", "Expression Gallery", "browse and try each one on the device")
+        table.add_row("[bold cyan]3[/bold cyan]", "Custom Mode", "pin 1 expression or build a loop")
+        table.add_row("[bold cyan]0[/bold cyan]", "Quit", "")
         console.print(table)
-        choice = Prompt.ask("Escolha", choices=["0", "1", "2", "3"], default="0", show_choices=False)
+        choice = Prompt.ask("Choose", choices=["0", "1", "2", "3"], default="0", show_choices=False)
         if choice == "1":
             run_automatic_mode(port)
         elif choice == "2":
@@ -259,14 +261,14 @@ def main():
 
     daemon_core.bootstrap(port)
 
-    console.print(f"[bold green]ClawdIO iniciado[/bold green] — http://{LOCAL_IP}:{port}")
+    console.print(f"[bold green]ClawdIO started[/bold green] - http://{LOCAL_IP}:{port}")
     time.sleep(0.6)
 
     main_menu(port)
-    console.print("\n[bold]Até mais![/bold]")
+    console.print("\n[bold]See you![/bold]")
 
 if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        console.print("\n[bold]Encerrando...[/bold]")
+        console.print("\n[bold]Shutting down...[/bold]")

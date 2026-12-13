@@ -1,12 +1,12 @@
 @echo off
 chcp 65001 >nul
-echo Instalacao de dependencias do Daemon...
+echo Installing Daemon dependencies...
 pip install -r requirements.txt
 echo.
-echo Iniciando ClawdIO (GUI)...
+echo Starting ClawdIO (GUI)...
 python gui\app_gui.py
 if errorlevel 1 (
     echo.
-    echo ClawdIO encerrou com erro.
+    echo ClawdIO exited with an error.
     pause
 )

@@ -33,93 +33,93 @@ def _face(left, right, mouth, top="", color="white"):
 
 # key, label, art, flavor (when this normally happens for real, just context)
 _RAW = [
-    ("boot", "Inicializando (BOOT)",
+    ("boot", "Booting (BOOT)",
      _face("o", "o", "...", top="(BOOT)", color="white"),
-     "Ao ligar o dispositivo."),
+     "When the device powers on."),
 
-    ("wifi_setup", "Configurar WiFi",
+    ("wifi_setup", "Wi-Fi Setup",
      _face("?", "?", "...", top="(WIFI)", color="cyan"),
-     "Quando não há WiFi salvo."),
+     "When no WiFi is saved."),
 
-    ("connecting_wifi", "Conectando WiFi",
+    ("connecting_wifi", "Connecting Wi-Fi",
      _face("o", "o", "~", top="(...)", color="cyan"),
-     "Enquanto conecta na rede."),
+     "While connecting to the network."),
 
-    ("wifi_failed", "WiFi Falhou / Offline",
+    ("wifi_failed", "Wi-Fi Failed / Offline",
      _face("x", "x", "!!", top="(X)", color="red"),
-     "Quando perde a conexão."),
+     "When the connection is lost."),
 
-    ("idle", "Ocioso (IDLE)",
+    ("idle", "Idle (IDLE)",
      _face("o", "o", "u"),
-     "Estado de repouso padrão."),
+     "Default resting state."),
 
-    ("thinking", "Pensando",
+    ("thinking", "Thinking",
      _face("o", "o", "o", top="?", color="cyan"),
-     "Claude processando."),
+     "Claude is processing."),
 
-    ("reading", "Lendo",
+    ("reading", "Reading",
      _face("-", "-", "~", top="[===]", color="cyan"),
-     "Claude lendo arquivos."),
+     "Claude is reading files."),
 
-    ("working", "Escrevendo / Trabalhando",
+    ("working", "Writing / Working",
      _face("^", "^", "-", top="~~~", color="green"),
-     "Claude editando/escrevendo."),
+     "Claude is editing/writing."),
 
-    ("compiling", "Compilando",
+    ("compiling", "Compiling",
      _face("O", "O", "[]", top="{...}", color="yellow"),
-     "Claude rodando build/testes."),
+     "Claude is running a build/tests."),
 
-    ("answer_finished", "Resposta Pronta",
+    ("answer_finished", "Answer Ready",
      _face("^", "^", "u", top="OK", color="green"),
-     "Assim que a resposta termina."),
+     "Right after the answer finishes."),
 
-    ("low_tokens", "Tokens Baixos (Aviso)",
+    ("low_tokens", "Low Tokens (Warning)",
      _face("o", "o", "o", top="(!)", color="yellow"),
-     "Uso de sessão >= 50%."),
+     "Session usage >= 50%."),
 
-    ("sad", "Triste (Tokens Baixos)",
+    ("sad", "Sad (Low Tokens)",
      _face(";", ";", "n", color="blue"),
-     "Uso de sessão >= 80%."),
+     "Session usage >= 80%."),
 
-    ("ending", "Acabando os Tokens",
+    ("ending", "Running Out of Tokens",
      _face("x", "x", "n", top="!", color="red"),
-     "Uso de sessão >= 95%."),
+     "Session usage >= 95%."),
 
-    ("overloaded", "Sobrecarregado (100%)",
+    ("overloaded", "Overloaded (100%)",
      _face("x", "x", "###", top="!!!", color="red"),
-     "Uso de sessão em 100%."),
+     "Session usage at 100%."),
 
-    ("error", "Erro",
+    ("error", "Error",
      _face("x", "x", "x", top="/!\\", color="red"),
-     "Quando a API retorna erro."),
+     "When the API returns an error."),
 
     ("rate_limited", "Rate Limited (429)",
      _face("o", "o", "-", top="...", color="yellow"),
-     "Quando leva um 429 da API."),
+     "When the API returns a 429."),
 
-    ("sleeping", "Dormindo",
+    ("sleeping", "Sleeping",
      _face("-", "-", "o", top="zZz", color="blue"),
-     "Depois de ~5 min sem atividade."),
+     "After ~5 min without activity."),
 
-    ("yawning", "Bocejando (acordando)",
+    ("yawning", "Yawning (waking up)",
      _face("-", "-", "O", top="~", color="blue"),
-     "Transição ao dormir/acordar."),
+     "Transition when going to sleep/waking up."),
 
-    ("celebration", "Comemoração (Reset Semanal)",
+    ("celebration", "Celebration (Weekly Reset)",
      _face("^", "^", "D", top="*'*", color="magenta"),
-     "Quando os tokens semanais resetam."),
+     "When the weekly tokens reset."),
 
-    ("happy", "Feliz",
+    ("happy", "Happy",
      _face("^", "^", "u", color="green"),
-     "Depois de Celebration/Resposta."),
+     "After Celebration/Answer Ready."),
 
-    ("love", "Carinho (1a msg do dia)",
+    ("love", "Love (1st message of the day)",
      _face("<3", "<3", "u", color="magenta"),
-     "Na primeira mensagem do dia."),
+     "On the first message of the day."),
 
-    ("cool", "Estiloso (sorte)",
+    ("cool", "Cool (lucky trigger)",
      _face("-", "-", "-", top="B)", color="cyan"),
-     "Gatilho raro com tokens sobrando."),
+     "Rare trigger when plenty of tokens are left."),
 ]
 
 EXPRESSIONS = [

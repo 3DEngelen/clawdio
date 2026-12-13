@@ -30,6 +30,8 @@ import socket
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
+from gui import i18n
+
 import server
 import daemon as daemon_core
 from jsonl_watcher import JsonlWatcher
@@ -152,7 +154,7 @@ class DaemonController(QObject):
         reads this "lang" field to pick which of its own PT/EN string pairs to
         show on the physical display. Purely a relay: the GUI's own on-screen
         text is already handled by gui.i18n independently of this call."""
-        if code not in ("pt", "en"):
+        if code not in i18n.SUPPORTED_LANGUAGES:
             return
         server.update_state({"lang": code})
 

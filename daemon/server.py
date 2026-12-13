@@ -19,7 +19,7 @@ _shared_state = {
         "act": "idle",
         "det": "",
         "src": "jsonl",
-        "lang": "pt",
+        "lang": "en",
         # Usage-% thresholds that drive LOW_TOKENS/SAD/ENDING on the device
         # (see gui/settings.py for the GUI-configurable defaults they mirror).
         "twp": 50, "tlp": 80, "tcp": 95
@@ -69,6 +69,12 @@ def get_status():
     with _shared_state["lock"]:
         # Return a copy of the current state
         return jsonify(_payload())
+
+def get_lang():
+    """The device language the daemon is currently configured to send."""
+    with _shared_state["lock"]:
+        return _shared_state["data"].get("lang", "en")
+
 
 def update_state(new_data, account=1):
     """Merges `new_data` into the shared state. `account=2` targets the nested
