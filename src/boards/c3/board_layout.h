@@ -46,10 +46,10 @@
 #define GAUGE_SESSION_START_DEG      225.0f   // Start angle (degrees)
 #define GAUGE_SESSION_SWEEP_DEG      270.0f   // End angle is start + sweep (495)
 
-// Weekly (7d) gauge arc. The C3 has no room for one: the weekly value is a
-// text badge instead. A board with a weekly arc sets HAS_WEEKLY_ARC to 1 and
-// defines GAUGE_WEEKLY_{CENTER_X,CENTER_Y,RADIUS_OUTER,RADIUS_INNER,START_DEG,SWEEP_DEG}.
-#define HAS_WEEKLY_ARC       0
+// Hero layout (remaining-usage view with a weekly bar, Core2). The C3 has no room: the weekly value is a
+// text badge instead. A board with the hero layout sets HAS_HERO_LAYOUT to 1 and
+// defines the HERO_* block (see core2/board_layout.h).
+#define HAS_HERO_LAYOUT      0
 
 // No touch and no second account on the C3: no header strip.
 #define HAS_HEADER_STRIP     0

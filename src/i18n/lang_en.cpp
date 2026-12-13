@@ -63,6 +63,10 @@ I18N_LANG_BEGIN(en)
     STR(AUTH_FAILED, "Auth FAILED")
     STR(DATA_STALE, "Data STALE")
     STR(USED, "Used")
+    STR(LEFT, "left")
+    STR(SESSION_5H, "SESSION 5H")
+    STR(WEEK, "WEEK")
+    STR(RESET_IN, "in")
 
     // --- Focus-mode headlines ---
     STR(HL_BOOTING, "BOOTING...")
