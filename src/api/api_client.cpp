@@ -1,4 +1,5 @@
 #include "api_client.h"
+#include "status_payload.h"
 #include "../config/config.h"
 #include "../config/secrets.h"
 #include "../state/app_state.h"
@@ -9,7 +10,6 @@
 #include "../utils/debug.h"
 
 #include <HTTPClient.h>
-#include <ArduinoJson.h>
 #include <Arduino.h>
 #include <WiFiUdp.h>
 
@@ -75,66 +75,48 @@ void ApiClient::reset_discovery() {
     _dynamic_endpoint = "";
 }
 
-static activity_t _activity_from_str(const char *s) {
-    if (strcmp(s, "thinking") == 0) return ACTIVITY_THINKING;
-    if (strcmp(s, "reading") == 0)  return ACTIVITY_READING;
-    if (strcmp(s, "writing") == 0)  return ACTIVITY_WRITING;
-    if (strcmp(s, "building") == 0) return ACTIVITY_BUILDING;
-    if (strcmp(s, "done") == 0)     return ACTIVITY_DONE;
-    return ACTIVITY_IDLE;
+static void _copy_str(char *dst, size_t n, const char *src) {
+    strncpy(dst, src, n - 1);
+    dst[n - 1] = '\0';
 }
 
-// Fills one account slot from its JSON object (the flat payload for account 1,
-// "a2" for account 2). Fields the object omits keep their last value.
-static void _read_account(uint8_t index, JsonObjectConst o) {
+// Applies one parsed account to its slot. Fields the payload omits keep their
+// last value, except err and activity, which are re-derived on every poll.
+static void _apply_account(uint8_t index, const status_account_t &p) {
     account_t &a = Accounts::slot(index);
     const bool shown = (index == Accounts::displayed());
 
-    if (o["s"].is<uint8_t>()) {
-        uint8_t n = o["s"].as<uint8_t>();
-        if (shown && a.session_pct >= 20 && n < 10) g_app_data.weekly_reset = true;
-        a.session_pct = n;
+    if (p.has_s) {
+        if (shown && a.session_pct >= 20 && p.s < 10) g_app_data.weekly_reset = true;
+        a.session_pct = p.s;
     }
-    if (o["sr"].is<uint32_t>()) a.session_reset_min = o["sr"].as<uint32_t>();
-    else if (o["sr"].is<int32_t>()) a.session_reset_min = 0;  // negative = no window: show "--"
-    if (o["w"].is<uint8_t>()) {
-        uint8_t n = o["w"].as<uint8_t>();
-        if (shown && a.weekly_pct >= 20 && n < 10) g_app_data.weekly_reset = true;
-        a.weekly_pct = n;
+    if (p.has_sr) a.session_reset_min = p.sr;
+    if (p.has_w) {
+        if (shown && a.weekly_pct >= 20 && p.w < 10) g_app_data.weekly_reset = true;
+        a.weekly_pct = p.w;
     }
-    if (o["wr"].is<uint32_t>()) a.weekly_reset_min = o["wr"].as<uint32_t>();
-    else if (o["wr"].is<int32_t>()) a.weekly_reset_min = 0;  // negative = no window: show "--"
-    if (o["ok"].is<bool>()) a.valid = o["ok"].as<bool>();
-    if (o["st"].is<bool>()) a.stale = o["st"].as<bool>();
-
-    if (o["lbl"].is<const char*>()) {
-        strncpy(a.label, o["lbl"].as<const char*>(), sizeof(a.label) - 1);
-        a.label[sizeof(a.label) - 1] = '\0';
-    }
+    if (p.has_wr) a.weekly_reset_min = p.wr;
+    if (p.has_ok) a.valid = p.ok;
+    if (p.has_st) a.stale = p.st;
+    if (p.has_lbl) _copy_str(a.label, sizeof(a.label), p.lbl);
 
     // Error code, sent for both accounts. An older daemon sends none for account 2, so a logged-out
     // or missing account (not ok, not merely stale) reads as login required;
     // not ok but stale is just "no data yet".
     a.err[0] = '\0';
-    if (o["err"].is<const char*>()) {
-        strncpy(a.err, o["err"].as<const char*>(), sizeof(a.err) - 1);
-        a.err[sizeof(a.err) - 1] = '\0';
+    if (p.has_err) {
+        _copy_str(a.err, sizeof(a.err), p.err);
     } else if (index != 0 && !a.valid && !a.stale) {
         strcpy(a.err, "no_token");
     }
 
     // Usage-source health. Absent from old daemons: the slot keeps "" and
     // nothing about the display changes.
-    if (o["pi"].is<uint32_t>()) a.poll_sec = o["pi"].as<uint32_t>();
-
-    if (o["hs"].is<const char*>()) {
-        strncpy(a.hs, o["hs"].as<const char*>(), sizeof(a.hs) - 1);
-        a.hs[sizeof(a.hs) - 1] = '\0';
-    }
+    if (p.has_pi) a.poll_sec = p.pi;
+    if (p.has_hs) _copy_str(a.hs, sizeof(a.hs), p.hs);
 
     // Priority: Local Activity > Error > Idle
-    a.activity = ACTIVITY_IDLE;
-    if (o["act"].is<const char*>()) a.activity = _activity_from_str(o["act"].as<const char*>());
+    a.activity = p.act;
     if (a.activity == ACTIVITY_IDLE && a.err[0] != '\0') {
         if (strcmp(a.err, "rate_limit") == 0) {
             a.activity = ACTIVITY_RATE_LIMIT;
@@ -181,60 +163,43 @@ bool ApiClient::fetch_status() {
     _http.end();
     
     // Parse JSON response
-    JsonDocument doc;
-    DeserializationError err = deserializeJson(doc, payload);
-    
-    if (err) {
-        LOG_API("JSON parse error: %s", err.c_str());
+    status_payload_t sp;
+    if (!parse_status_payload(payload.c_str(), payload.length(), sp)) {
+        LOG_API("Status payload is not a JSON object");
         g_app_data.activity = ACTIVITY_ERROR;
         Accounts::set_link_ok(false);
         return false;
     }
-    
-    // Extract fields: {"s":45, "sr":120, "w":28, "wr":7200, "pi":60, "ok":true, "st":false, "act":"idle", "src":"jsonl"}
-    // Optional second account: "lbl" on the flat fields (account 1) and a
-    // nested "a2" object. No "a2" means one account and nothing else changes.
-    JsonObjectConst a2 = doc["a2"].as<JsonObjectConst>();
+
     // Slots, bind and publish form one step: a touch swap from the display
     // task must not see (or bind) half-updated slots. Held to the end of the
     // function; nothing below blocks.
     Accounts::Guard accounts_guard;
-    Accounts::set_count(a2.isNull() ? 1 : 2);
-    _read_account(0, doc.as<JsonObjectConst>());
-    if (!a2.isNull()) _read_account(1, a2);
+    Accounts::set_count(sp.has_a2 ? 2 : 1);
+    _apply_account(0, sp.account[0]);
+    if (sp.has_a2) _apply_account(1, sp.account[1]);
 
-    if (doc["pi"].is<uint32_t>()) g_app_data.tokens.poll_interval_sec = doc["pi"].as<uint32_t>();
+    if (sp.account[0].has_pi) g_app_data.tokens.poll_interval_sec = sp.account[0].pi;
 
     // GUI-configurable usage-% thresholds (Settings page). Omitted entirely
     // by payloads that don't set them (e.g. the CLI) - the field just keeps
     // whatever it was (config.h's TOKEN_*_PCT on first boot), same pattern
     // as 'lang' below.
-    if (doc["twp"].is<uint8_t>()) g_app_data.tokens.warning_pct = doc["twp"].as<uint8_t>();
-    if (doc["tlp"].is<uint8_t>()) g_app_data.tokens.low_pct = doc["tlp"].as<uint8_t>();
-    if (doc["tcp"].is<uint8_t>()) g_app_data.tokens.critical_pct = doc["tcp"].as<uint8_t>();
-    
-    if (doc["src"].is<const char*>()) {
-        strncpy(g_app_data.tokens.source, doc["src"].as<const char*>(), sizeof(g_app_data.tokens.source) - 1);
-        g_app_data.tokens.source[sizeof(g_app_data.tokens.source) - 1] = '\0';
-    } else {
-        strcpy(g_app_data.tokens.source, "api");
-    }
+    if (sp.has_twp) g_app_data.tokens.warning_pct = sp.twp;
+    if (sp.has_tlp) g_app_data.tokens.low_pct = sp.tlp;
+    if (sp.has_tcp) g_app_data.tokens.critical_pct = sp.tcp;
+
+    if (sp.has_src) _copy_str(g_app_data.tokens.source, sizeof(g_app_data.tokens.source), sp.src);
+    else            strcpy(g_app_data.tokens.source, "api");
 
     // 'lang': UI language (e.g. "en", "pt", "nl"; unknown codes fall back to English) for on-screen text. Omitted payloads
     // (e.g. from the CLI, which has no language concept) leave the current
     // value untouched rather than resetting to the default — a single
     // dropped/malformed packet shouldn't flip the language back.
-    if (doc["lang"].is<const char*>()) {
-        strncpy(g_app_data.lang, doc["lang"].as<const char*>(), sizeof(g_app_data.lang) - 1);
-        g_app_data.lang[sizeof(g_app_data.lang) - 1] = '\0';
-    }
+    if (sp.has_lang) _copy_str(g_app_data.lang, sizeof(g_app_data.lang), sp.lang);
 
-    if (doc["det"].is<const char*>()) {
-        strncpy(g_app_data.activity_detail, doc["det"].as<const char*>(), sizeof(g_app_data.activity_detail) - 1);
-        g_app_data.activity_detail[sizeof(g_app_data.activity_detail) - 1] = '\0';
-    } else {
-        g_app_data.activity_detail[0] = '\0';
-    }
+    if (sp.has_det) _copy_str(g_app_data.activity_detail, sizeof(g_app_data.activity_detail), sp.det);
+    else            g_app_data.activity_detail[0] = '\0';
 
     // Rebind the displayed account into g_app_data (tokens, activity, error),
     // then show it. 'det' belongs to account 1 and is cleared by bind() when
@@ -254,17 +219,8 @@ bool ApiClient::fetch_status() {
     // Control-panel debug override: force any single state on screen
     // (act/s/w above still get applied normally — this just controls what
     // the state machine + display show). "auto" hands control back.
-    if (doc["dbg_state"].is<const char*>()) {
-        const char* dbg = doc["dbg_state"].as<const char*>();
-        if (strcmp(dbg, "auto") == 0) {
-            StateMachine::exit_debug_override();
-        } else {
-            app_state_t forced = StateMachine::parse_state_key(dbg);
-            if (forced != STATE_COUNT) {
-                StateMachine::enter_debug_state(forced);
-            }
-        }
-    }
+    if (sp.force == FORCE_AUTO)       StateMachine::exit_debug_override();
+    else if (sp.force == FORCE_STATE) StateMachine::enter_debug_state(sp.forced_state);
 
     return true;
 }
