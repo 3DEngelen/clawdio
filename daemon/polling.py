@@ -52,7 +52,8 @@ class PollPolicy:
         ladder = self.config.backoff_ladder
         delay = ladder[min(self.failures, len(ladder) - 1)]
         self.failures += 1
-        delay = max(delay, retry_after or 0)
+        # Capped at one window: a weekly-limit 429 can carry days.
+        delay = max(delay, min(retry_after or 0, WINDOW_SECONDS))
         self.backoff_until = max(self.backoff_until, now + delay)
         return delay
 

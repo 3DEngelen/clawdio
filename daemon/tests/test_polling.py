@@ -1,6 +1,6 @@
 import pytest
 
-from polling import PollConfig, PollPolicy
+from polling import WINDOW_SECONDS, PollConfig, PollPolicy
 
 T0 = 1_800_000_000.0
 C = PollConfig()
@@ -102,3 +102,11 @@ def test_message_allowed_after_reset_when_prompt_came_after_it():
 
 def test_message_allowed_with_unknown_window_after_a_recent_prompt():
     assert policy().message_allowed(T0, last_prompt_at=T0 - 60)
+
+
+def test_retry_after_is_capped_at_one_window():
+    # A weekly-limit 429 can carry a retry-after of days; one odd header must
+    # not park the poller for that long.
+    p = policy()
+    assert p.record_failure(T0, retry_after=6 * 86400) == WINDOW_SECONDS
+    assert not p.in_backoff(T0 + WINDOW_SECONDS + 1)
