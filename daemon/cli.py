@@ -22,6 +22,7 @@ import os
 import sys
 import time
 import socket
+import threading
 
 try:
     from rich.console import Console, Group
@@ -85,6 +86,30 @@ def _art_panel(expr, index=None, total=None):
         title = f"[{index}/{total}] {title}"
     return Panel(expr["art"], title=title, border_style="magenta", box=box.ROUNDED, width=30)
 
+_SOURCE_NAMES = {"oauth": "usage endpoint", "msg": "message headers (fallback)",
+                 "jsonl_estimate": "local estimate"}
+_HEALTH_STYLE = {"ok": "green", "deg": "yellow", "down": "red"}
+_HEALTH_NAMES = {"ok": "ok", "deg": "degraded", "down": "down"}
+
+def source_status_lines(state):
+    """One (markup) line per account describing the usage source and its health,
+    or [] before the first fetch has produced anything. Pure, so it can be tested."""
+    lines = []
+    accounts = [("", state)]
+    if isinstance(state.get("a2"), dict):
+        accounts = [(state.get("lbl") or "1", state), (state["a2"].get("lbl") or "2", state["a2"])]
+    for label, acc in accounts:
+        hs, src = acc.get("hs"), acc.get("src")
+        if hs not in _HEALTH_NAMES and not src:
+            continue
+        health = _HEALTH_NAMES.get(hs, "unknown")
+        style = _HEALTH_STYLE.get(hs, "dim")
+        text = f"Source: {_SOURCE_NAMES.get(src, src or 'no data yet')} - [{style}]{health}[/{style}]"
+        if hs == "down" and state is acc and acc.get("err"):
+            text += f" ({acc['err']})"
+        lines.append(f"[bold]{label}[/bold]  {text}" if label else text)
+    return lines
+
 def run_automatic_mode(port):
     _unlock()  # release any expression forced from the gallery/custom modes
     _clear()
@@ -96,11 +121,25 @@ def run_automatic_mode(port):
     accounts = load_accounts()  # CLAWDIO_ACCOUNTS="Label=dir;Label2=dir2" (max 2)
     watcher = JsonlWatcher(accounts[0].projects_dir)
     watcher.start()
+    stop = threading.Event()
+    worker = threading.Thread(
+        target=daemon_core.run_automatic, daemon=True, name="clawdio-poller",
+        args=(poll_interval, watcher), kwargs={"stop_event": stop, "accounts": accounts})
+    worker.start()
+    last = None
     try:
-        daemon_core.run_automatic(poll_interval, watcher, accounts=accounts)
+        while worker.is_alive():
+            lines = source_status_lines(server.get_state())
+            if lines != last:
+                last = lines
+                for line in lines:
+                    console.print(line)
+            time.sleep(1)
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
+        worker.join(timeout=3)
         watcher.stop()
 
 def gallery_mode(port):
