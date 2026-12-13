@@ -105,7 +105,12 @@ class AccountPoller:
         if not token:
             logging.error(f"{self._tag}No token found. Please run 'claude login'.")
             self.health.failure("token_expired", down=True)
-            payload = {"ok": False, "st": False, "err": "no_token", **self._health_fields()}
+            # Nothing was fetched, so hold briefly (long enough to stop the 1 s
+            # tick spinning, short enough to notice a fresh `claude login`).
+            now = self.clock()
+            self.policy.hold(now, 60)
+            payload = {"ok": False, "st": False, "err": "no_token",
+                       "pi": self._poll_interval_now(now), **self._health_fields()}
             self._apply_estimate(payload)
             self._publish(payload)
             return False

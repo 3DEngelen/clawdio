@@ -238,3 +238,19 @@ def test_skipped_message_probe_does_not_climb_the_backoff_ladder():
         clock.t = p.policy.backoff_until
     assert p.policy.failures == 0
     assert p.policy.backoff_until <= clock.t + 60
+
+
+def test_account_without_token_is_not_retried_every_tick():
+    clock = [1000.0]
+    p = daemon.AccountPoller(
+        Account(label="x"), 1, poll_interval=300, watcher=FakeWatcher(),
+        token_fn=lambda: None, clock=lambda: clock[0],
+        collector_factory=lambda t: FakeCollector(GOOD),
+    )
+    server.configure_accounts(["A", "B"])
+    assert p.due()
+    p.fetch()
+    clock[0] += 1
+    assert not p.due()  # next 1 s tick must not retry
+    clock[0] += 120
+    assert p.due()  # but a re-login is picked up within a couple of minutes
