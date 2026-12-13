@@ -1,16 +1,12 @@
 {
   "act": "idle",
   "det": "",
-  "lang": "en",
   "ok": false,
   "pi": 60,
   "s": null,
   "sr": 0,
   "src": "jsonl",
   "st": true,
-  "tcp": 95,
-  "tlp": 80,
-  "twp": 50,
   "w": null,
   "wr": 0
 }

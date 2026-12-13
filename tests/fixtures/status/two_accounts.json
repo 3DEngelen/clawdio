@@ -14,7 +14,6 @@
   "act": "thinking",
   "det": "",
   "hs": "ok",
-  "lang": "en",
   "lbl": "Personal",
   "ok": true,
   "pi": 300,
@@ -22,9 +21,6 @@
   "sr": 100,
   "src": "oauth",
   "st": false,
-  "tcp": 95,
-  "tlp": 80,
-  "twp": 50,
   "w": 7,
   "wr": 5000
 }

@@ -3,7 +3,7 @@ Mascot expression gallery — mirrors src/state/app_state.h's app_state_t enum.
 
 Every entry can be forced onto the physical device: the firmware now has a
 debug-override hook (StateMachine::enter_debug_state(), wired through the
-"dbg_state" field in /api/status) that freezes its normal state machine and
+Status payload's Mode override) that freezes its normal state machine and
 displays exactly the state named here, hiding the gauge/percentage/timer so
 only the mascot shows — no more "some states can't be previewed" caveat.
 
@@ -124,7 +124,7 @@ _RAW = [
 
 EXPRESSIONS = [
     {"key": k, "label": label, "art": art, "flavor": flavor,
-     "payload": {"dbg_state": k}}
+     "state": k}
     for k, label, art, flavor in _RAW
 ]
 

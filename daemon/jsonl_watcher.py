@@ -6,7 +6,7 @@ import logging
 
 from datetime import datetime
 
-import server
+import status_payload
 
 # Map tool names to activity types
 TOOL_ACTIVITY_MAP = {
@@ -251,7 +251,7 @@ class JsonlWatcher:
                         if tools:
                             name, inp = tools[0]
                             self.current_activity = TOOL_ACTIVITY_MAP.get(name, "working")
-                            self.current_detail = _tool_detail(name, inp, server.get_lang())
+                            self.current_detail = _tool_detail(name, inp, status_payload.default.language() or "en")
                         elif text_snippet:
                             self.current_activity = "writing"
                             self.current_detail = text_snippet

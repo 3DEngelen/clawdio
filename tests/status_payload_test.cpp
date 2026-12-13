@@ -49,9 +49,9 @@ static void test_fixtures() {
         CHECK(!a.has_err && !a.has_hs && !a.has_lbl);
         CHECK(!p.has_a2);
         CHECK(p.has_src && std::strcmp(p.src, "jsonl") == 0);
-        CHECK(p.has_lang && std::strcmp(p.lang, "en") == 0);
+        // Device settings are unset: the Device keeps its own language and Thresholds.
+        CHECK(!p.has_lang && !p.has_twp && !p.has_tlp && !p.has_tcp);
         CHECK(p.has_det && p.det[0] == '\0');
-        CHECK(p.has_twp && p.twp == 50 && p.has_tlp && p.tlp == 80 && p.has_tcp && p.tcp == 95);
         CHECK(p.force == FORCE_NONE);
     }
 
@@ -67,6 +67,29 @@ static void test_fixtures() {
         CHECK(!p.has_a2);
         CHECK(p.has_src && std::strcmp(p.src, "oauth") == 0);
         CHECK(p.has_det && std::strcmp(p.det, "Reading main.py") == 0);
+    }
+
+    // Settings unset: no lang/Thresholds and no Mode override in the document.
+    if (fixture("settings_unset", p)) {
+        CHECK(!p.has_lang && !p.has_twp && !p.has_tlp && !p.has_tcp);
+        CHECK(p.force == FORCE_NONE);
+        CHECK(p.account[0].has_s && p.account[0].s == 42);
+    }
+
+    // Settings set: language and all three Thresholds present.
+    if (fixture("settings_set", p)) {
+        CHECK(p.has_lang && std::strcmp(p.lang, "pt") == 0);
+        CHECK(p.has_twp && p.twp == 40 && p.has_tlp && p.tlp == 70 && p.has_tcp && p.tcp == 90);
+        CHECK(p.force == FORCE_NONE);
+    }
+
+    // Mode override set: a forced Expression state; released: back to Automatic.
+    if (fixture("mode_override_set", p)) {
+        CHECK(p.force == FORCE_STATE && p.forced_state == STATE_SAD);
+        CHECK(!p.has_lang);
+    }
+    if (fixture("mode_override_released", p)) {
+        CHECK(p.force == FORCE_AUTO);
     }
 
     if (fixture("two_accounts", p)) {

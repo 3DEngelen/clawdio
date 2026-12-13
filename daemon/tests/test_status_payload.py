@@ -31,7 +31,9 @@ def test_every_fixture_has_a_scenario_test():
     covered = {"fresh_daemon_no_reading", "one_account_good_reading", "two_accounts",
                "token_expired_login_required", "no_token_local_estimate",
                "source_unreachable_stale", "negative_reset_clamped",
-               "rate_limited", "rate_limited_then_recovered"}
+               "rate_limited", "rate_limited_then_recovered",
+               "settings_unset", "settings_set",
+               "mode_override_set", "mode_override_released"}
     assert {f.stem for f in FIXTURES.glob("*.json")} == covered
 
 
@@ -243,6 +245,49 @@ def test_unknown_failure_kind_is_rejected():
         StatusPayload().record_failure(1, "nope")
 
 
+# --- Device settings and Mode override fixtures --------------------------------
+
+def _one_account_reading(p):
+    p.set_activity(1, "reading", "Reading main.py")
+    good_reading(p)
+    p.record_poll(1, 300, health="ok")
+
+
+def test_settings_unset():
+    p = StatusPayload()
+    _one_account_reading(p)
+    assert p.snapshot() == fixture("settings_unset")
+    assert not {"lang", "twp", "tlp", "tcp", "dbg_state"} & set(p.snapshot())
+
+
+def test_settings_set():
+    p = StatusPayload()
+    _one_account_reading(p)
+    p.set_language("pt")
+    p.set_thresholds(40, 70, 90)
+    assert p.snapshot() == fixture("settings_set")
+
+
+def test_mode_override_set():
+    p = StatusPayload()
+    _one_account_reading(p)
+    p.set_mode_override("sad")
+    assert p.snapshot() == fixture("mode_override_set")
+
+
+def test_mode_override_released():
+    p = StatusPayload()
+    _one_account_reading(p)
+    p.set_mode_override("sad")
+    p.clear_mode_override()
+    assert p.snapshot() == fixture("mode_override_released")
+
+
+def test_language_and_thresholds_are_unset_by_default():
+    body = StatusPayload().snapshot()
+    assert not {"lang", "twp", "tlp", "tcp"} & set(body)
+
+
 # --- device-wide facts --------------------------------------------------------
 
 def test_language_can_be_set_and_unset():
@@ -304,4 +349,4 @@ def test_legacy_wrappers_delegate_to_the_module():
     assert status_payload.default.snapshot()["a2"]["s"] == 8
     assert "det" not in status_payload.default.snapshot()["a2"]
     assert server.get_state() == status_payload.default.snapshot()
-    assert server.get_lang() == "en"
+    assert server.get_lang() == "en"  # unset language reads as English for the watcher

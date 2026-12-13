@@ -1,0 +1,17 @@
+{
+  "act": "reading",
+  "det": "Reading main.py",
+  "hs": "ok",
+  "lang": "pt",
+  "ok": true,
+  "pi": 300,
+  "s": 42,
+  "sr": 100,
+  "src": "oauth",
+  "st": false,
+  "tcp": 90,
+  "tlp": 70,
+  "twp": 40,
+  "w": 7,
+  "wr": 5000
+}

@@ -102,8 +102,15 @@ def test_existing_saved_portuguese_preference_is_kept(fake_settings):
     assert settings.get_language() == "pt"
 
 
-def test_server_defaults_to_english():
-    assert server.app.test_client().get("/api/status").get_json()["lang"] == "en"
+def test_server_leaves_the_language_out_until_one_is_chosen():
+    assert "lang" not in server.app.test_client().get("/api/status").get_json()
+
+
+def test_the_devices_own_setting_removes_a_chosen_language_again():
+    from gui.controller import DaemonController as Controller
+    Controller.set_language(None, "pt")
+    Controller.set_language(None, None)
+    assert "lang" not in server.app.test_client().get("/api/status").get_json()
 
 
 @pytest.mark.parametrize("code", LANGUAGES)
@@ -111,3 +118,46 @@ def test_server_sends_the_configured_language(code):
     from gui.controller import DaemonController as Controller
     Controller.set_language(None, code)
     assert server.app.test_client().get("/api/status").get_json()["lang"] == code
+
+
+# --- Device language: its own setting, "use the Device's own setting" by default
+
+def test_device_language_defaults_to_the_devices_own_setting(fake_settings):
+    assert settings.get_device_language() is None
+
+
+@pytest.mark.parametrize("code", LANGUAGES)
+def test_device_language_round_trips_and_can_be_unset(fake_settings, code):
+    settings.set_device_language(code)
+    assert settings.get_device_language() == code
+    settings.set_device_language(None)
+    assert settings.get_device_language() is None
+
+
+def test_unknown_device_language_means_the_devices_own_setting(fake_settings):
+    settings.set_device_language("xx")
+    assert settings.get_device_language() is None
+
+
+def test_existing_install_with_a_stored_language_keeps_it_for_the_device(fake_settings):
+    fake_settings.values["language"] = "pt"
+    assert settings.get_device_language() == "pt"
+
+
+def test_choosing_the_devices_own_setting_beats_the_old_stored_language(fake_settings):
+    fake_settings.values["language"] = "pt"
+    settings.set_device_language(None)
+    assert settings.get_device_language() is None
+
+
+def test_gui_language_change_does_not_set_the_device_language(fake_settings):
+    assert settings.get_device_language() is None  # read at startup, as the app does
+    settings.set_language("nl")
+    assert settings.get_device_language() is None
+
+
+def test_existing_install_language_is_frozen_on_first_read(fake_settings):
+    fake_settings.values["language"] = "pt"
+    assert settings.get_device_language() == "pt"
+    settings.set_language("nl")
+    assert settings.get_device_language() == "pt"
