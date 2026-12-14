@@ -22,9 +22,11 @@ puzzle over Portuguese key names later.
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+import device_settings
+
 # Adding a language: add its code here and an entry for it to every STRINGS key
 # (tests/test_i18n.py enforces this). English is the default and the fallback.
-SUPPORTED_LANGUAGES = ("en", "pt", "nl")
+SUPPORTED_LANGUAGES = device_settings.SUPPORTED_LANGUAGES
 DEFAULT_LANGUAGE = "en"
 
 # ----------------------------------------------------------------------
@@ -233,6 +235,11 @@ STRINGS = {
         "pt": "Acabando a partir de (%):",
         "en": "Ending from (%):",
         "nl": "Bijna op vanaf (%):",
+    },
+    "settings.token_reset": {
+        "pt": "Repor valores predefinidos",
+        "en": "Reset to default",
+        "nl": "Standaardwaarden herstellen",
     },
     "settings.autostart_label": {
         "pt": "Iniciar com o Windows",
