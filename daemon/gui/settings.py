@@ -15,11 +15,11 @@ from PyQt6.QtCore import QSettings
 
 from gui import autostart
 from gui.i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
+from ports import DEFAULT_PORT
 
 ORG_NAME = "Anthrive"
 APP_NAME = "ClawdIO"
 
-from ports import DEFAULT_PORT
 DEFAULT_POLL_INTERVAL = 300
 DEFAULT_MINIMIZE_TO_TRAY = True
 DEFAULT_START_WITH_WINDOWS = True
