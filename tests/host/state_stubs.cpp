@@ -1,13 +1,13 @@
 // Host stand-ins for what state_machine.cpp links against besides its own logic:
-// clock, random, the engines it commands (recorded, never drawn), Accounts'
-// hidden activity and the i18n lookup. app_state.cpp (the real state-to-animation
-// map and g_app_data) is linked as it is.
+// clock, random, the animation engine it commands (recorded) and the i18n lookup. What
+// the machine tells the screen is read back from its published snapshot (the display engine
+// is not linked at all). app_state.cpp (the real state-to-animation map) is linked as it is.
 #include "Arduino.h"
 #include "state_stubs.h"
 #include "../../src/state/accounts.h"
 #include "../../src/state/inbox_lock.h"
 #include "../../src/animation/anim_engine.h"
-#include "../../src/display/display_engine.h"
+#include "../../src/state/state_machine.h"
 #include "../../src/display/contextual_messenger.h"
 #include "../../src/i18n/i18n.h"
 
@@ -43,17 +43,24 @@ int HostState::inbox_lock_depth() { return g_lock_depth; }
 int HostState::inbox_lock_max_depth() { return g_lock_max; }
 
 int  HostState::anim_play_count = 0, HostState::anim_last_played = -1, HostState::anim_last_base = -1,
-     HostState::anim_last_queued = -1, HostState::focus_set_count = 0, HostState::gauge_mode = -1,
-     HostState::brightness = -1, HostState::messenger_last_state = -1;
-bool HostState::focus_on = false, HostState::usage_visible = true;
-char HostState::focus_text[64] = "";
+     HostState::anim_last_queued = -1, HostState::messenger_last_state = -1;
 int  HostState::played[16];
 int  HostState::played_n = 0;
 
 void HostState::reset_log() {
     anim_play_count = 0; anim_last_played = anim_last_base = anim_last_queued = -1;
-    focus_set_count = 0; messenger_last_state = -1; played_n = 0;
+    messenger_last_state = -1; played_n = 0;
 }
+
+// What the screen would be told: the published snapshot, as the display task reads it.
+static display_view_t snap() { display_view_t v; StateMachine::read_snapshot(v); return v; }
+bool        HostState::focus_on()       { return snap().focus; }
+const char *HostState::focus_text()     { static display_view_t v; v = snap(); return v.focus_text; }
+int         HostState::gauge_mode()     { return snap().gauge_mode; }
+bool        HostState::usage_visible()  { return snap().usage_visible; }
+int         HostState::brightness()     { return snap().brightness; }
+const char *HostState::notification()   { static display_view_t v; v = snap(); return v.notification; }
+display_view_t HostState::snapshot()    { return snap(); }
 
 void AnimEngine::play(anim_id_t id, bool) {
     HostState::anim_play_count++;
@@ -63,18 +70,9 @@ void AnimEngine::play(anim_id_t id, bool) {
 void AnimEngine::queue(anim_id_t id) { HostState::anim_last_queued = id; }
 void AnimEngine::set_base_anim(anim_id_t id) { HostState::anim_last_base = id; }
 
-void DisplayEngine::set_focus_mode(bool on, const char *text) {
-    HostState::focus_set_count++;
-    HostState::focus_on = on;
-    strncpy(HostState::focus_text, text, sizeof(HostState::focus_text) - 1);
-    HostState::focus_text[sizeof(HostState::focus_text) - 1] = '\0';
-}
-void DisplayEngine::update_tokens(const token_data_t &) {}
-void DisplayEngine::update_notification(const char *) {}
-void DisplayEngine::set_gauge_mode(uint8_t m) { HostState::gauge_mode = m; }
-void DisplayEngine::set_usage_visible(bool v) { HostState::usage_visible = v; }
-void DisplayEngine::set_brightness(uint8_t b) { HostState::brightness = b; }
-
 void ContextualMessenger::on_state_change(app_state_t s) { HostState::messenger_last_state = s; }
 
 const char *I18n::tr(i18n_id_t) { return "text"; }
+static char g_lang[3] = "en";
+void I18n::set_lang(const char *code) { strncpy(g_lang, code, 2); g_lang[2] = '\0'; }
+void I18n::get_lang(char out[3]) { memcpy(out, g_lang, 3); }

@@ -3,7 +3,6 @@
 #include "wifi_provisioning.h"
 #include "../config/config.h"
 #include "../state/app_state.h"
-#include "../display/display_engine.h"
 #include "../utils/debug.h"
 
 #include <Arduino.h>
@@ -22,13 +21,12 @@ static void _wifi_task_fn(void *param) {
     uint8_t consecutive_failures = 0;
 
     while (true) {
-        if (g_app_data.wifi_status == APP_WIFI_NEEDS_SETUP) {
+        if (WiFiManager::status() == APP_WIFI_NEEDS_SETUP) {
             if (!setup_mode) {
                 WifiProvisioning::start();
                 setup_mode = true;
-                // No station connection yet, but the AP is up and waiting —
-                // yellow "connecting" icon reads better here than a red X.
-                DisplayEngine::update_wifi_icon(1);
+                // No station connection yet, but the AP is up and waiting: the state
+                // machine shows the yellow "connecting" icon for NEEDS_SETUP.
             }
             WifiProvisioning::tick();
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -39,16 +37,12 @@ static void _wifi_task_fn(void *param) {
         // Check connection status
         bool connected = WiFiManager::is_connected();
         
-        // Update display WiFi icon
-        uint8_t icon_status = 0;  // disconnected
-        if (g_app_data.wifi_status == APP_WIFI_CONNECTED) icon_status = 2;
-        else if (g_app_data.wifi_status == APP_WIFI_CONNECTING) icon_status = 1;
-        DisplayEngine::update_wifi_icon(icon_status);
-        
+        // (The WiFi icon follows the posted status: the state machine derives it.)
+
         // Reconnect if needed
         if (!connected) {
             LOG_WIFI("Connection lost, reconnecting...");
-            g_app_data.wifi_status = APP_WIFI_CONNECTING;
+            WiFiManager::set_status(APP_WIFI_CONNECTING);
             WiFiManager::connect();
 
             if (WiFiManager::is_connected()) {
@@ -65,7 +59,7 @@ static void _wifi_task_fn(void *param) {
                 if (consecutive_failures >= WIFI_SETUP_FALLBACK_RETRIES) {
                     LOG_WIFI("Too many failed attempts — clearing saved credentials, back to setup mode");
                     WifiProvisioning::clear_credentials();
-                    g_app_data.wifi_status = APP_WIFI_NEEDS_SETUP;
+                    WiFiManager::set_status(APP_WIFI_NEEDS_SETUP);
                     consecutive_failures = 0;
                 }
             }

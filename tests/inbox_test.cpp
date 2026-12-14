@@ -132,7 +132,54 @@ static void test_take_order_across_kinds() {
           "take order: payload, swipes, debug override");
 }
 
+// The events other tasks used to write directly (#82): WiFi status, wake, link failure, a message.
+static void test_cross_task_events() {
+    Inbox in(kLock);
+    in.post(event_wifi(APP_WIFI_CONNECTING));
+    in.post(event_wifi(APP_WIFI_CONNECTED));
+    in.post(event_wake());
+    in.post(event_wake());
+    in.post(event_notify_id(NOTIF_LINK, 5));
+    in.post(event_notify_text(NOTIF_LINK, "PC not found", 2000));
+    in.post(event_link_failure(3, true));
+    Drained d = drain(in);
+    CHECK(d.n == 4, "wifi, wake, notify and failure each coalesce to one (got %d)", d.n);
+    CHECK(d.n == 4 && d.ev[0].kind == EVENT_LINK_FAILURE && d.ev[0].link.message_id == 3 && d.ev[0].link.usage_invalid && d.ev[0].link.mark_error, "failure first");
+    CHECK(d.n == 4 && d.ev[1].kind == EVENT_WIFI && d.ev[1].wifi == APP_WIFI_CONNECTED, "wifi: latest wins");
+    CHECK(d.n == 4 && d.ev[2].kind == EVENT_NOTIFY && d.ev[2].notify.text_id == -1 && strcmp(d.ev[2].notify.text, "PC not found") == 0 &&
+          d.ev[2].notify.prio == NOTIF_LINK && d.ev[2].notify.duration_ms == 2000, "notify: latest wins");
+    CHECK(d.n == 4 && d.ev[3].kind == EVENT_WAKE, "wake");
+}
+
+static void test_status_discards_older_failure_but_not_the_reverse() {
+    Inbox in(kLock);
+    in.post(event_link_failure(-1, false));
+    in.post(status_with_session(10));
+    Drained d = drain(in);
+    CHECK(d.n == 1 && d.ev[0].kind == EVENT_STATUS, "a payload after a failure: the failure is stale");
+    in.post(status_with_session(10));
+    in.post(event_link_failure(-1, false));
+    d = drain(in);
+    CHECK(d.n == 2 && d.ev[0].kind == EVENT_STATUS && d.ev[1].kind == EVENT_LINK_FAILURE, "a failure after a payload keeps both, in order");
+}
+
+static void test_new_events_never_evict_swipes() {
+    Inbox in(kLock);
+    for (int i = 0; i < Inbox::SWIPE_CAPACITY; i++) in.post(event_swipe(SWIPE_LEFT));
+    in.post(event_wifi(APP_WIFI_FAILED)); in.post(event_wake()); in.post(event_notify_text(NOTIF_LINK, "x"));
+    in.post(event_link_failure(1, false));
+    const Drained d = drain(in);
+    int swipes = 0; for (int i = 0; i < d.n; i++) if (d.ev[i].kind == EVENT_SWIPE) swipes++;
+    CHECK(swipes == Inbox::SWIPE_CAPACITY && in.dropped_swipes() == 0, "all swipes kept (%d)", swipes);
+    in.post(event_wake()); in.post(event_wifi(APP_WIFI_OFF));
+    in.clear();
+    CHECK(drain(in).n == 0, "clear empties the new slots too");
+}
+
 int main() {
+    test_cross_task_events();
+    test_status_discards_older_failure_but_not_the_reverse();
+    test_new_events_never_evict_swipes();
     test_empty_and_lock_balance();
     test_status_coalesces_latest_wins();
     test_swipes_kept_in_order();

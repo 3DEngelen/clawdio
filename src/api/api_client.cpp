@@ -2,11 +2,9 @@
 #include "status_payload.h"
 #include "../config/config.h"
 #include "../config/secrets.h"
-#include "../state/app_state.h"
-#include "../i18n/i18n.h"
 #include "../state/state_machine.h"
-#include "../state/accounts.h"
-#include "../display/display_engine.h"
+#include "../wifi/wifi_manager.h"
+#include "../i18n/i18n_ids.h"
 #include "../utils/debug.h"
 
 #include <HTTPClient.h>
@@ -31,7 +29,8 @@ bool ApiClient::discover_server() {
     if (_dynamic_endpoint.length() > 0) return true;
     
     LOG_API("Starting UDP Discovery...");
-    DisplayEngine::update_notification(I18n::tr(S_SEARCHING_PC));
+    // Messages for the Notification line are events: the logic task's NotificationLine decides what shows.
+    StateMachine::post(event_notify_id(NOTIF_LINK, S_SEARCHING_PC));
     
     _udp.begin(DISCOVERY_PORT);
     
@@ -56,7 +55,7 @@ bool ApiClient::discover_server() {
                     String portStr = msg.substring(13);
                     _dynamic_endpoint = "http://" + _udp.remoteIP().toString() + ":" + portStr + "/api/status";
                     LOG_API("Discovered server: %s", _dynamic_endpoint.c_str());
-                    DisplayEngine::update_notification("");
+                    StateMachine::post(event_notify_text(NOTIF_LINK, ""));
                     _udp.stop();
                     return true;
                 }
@@ -66,7 +65,7 @@ bool ApiClient::discover_server() {
     }
     
     LOG_API("Discovery timeout.");
-    DisplayEngine::update_notification(I18n::tr(S_PC_NOT_FOUND));
+    StateMachine::post(event_notify_id(NOTIF_LINK, S_PC_NOT_FOUND));
     _udp.stop();
     return false;
 }
@@ -76,15 +75,15 @@ void ApiClient::reset_discovery() {
 }
 
 bool ApiClient::fetch_status() {
-    if (g_app_data.wifi_status != APP_WIFI_CONNECTED) {
-        Accounts::set_link_ok(false);
+    if (WiFiManager::get_status() != APP_WIFI_CONNECTED) {
+        // Only the link is down: no error Activity, the WiFi state already says why.
+        StateMachine::post(event_link_failure(-1, false, false));
         return false;
     }
     
     if (_dynamic_endpoint.length() == 0) {
         if (!discover_server()) {
-            StateMachine::on_link_failure(I18n::tr(S_PC_OFFLINE), false);
-            Accounts::set_link_ok(false);
+            StateMachine::post(event_link_failure(S_PC_OFFLINE, false));
             return false;
         }
     }
@@ -97,9 +96,8 @@ bool ApiClient::fetch_status() {
     if (httpCode != HTTP_CODE_OK) {
         LOG_API("HTTP error: %d", httpCode);
         _http.end();
-        StateMachine::on_link_failure(I18n::tr(S_DAEMON_OFFLINE), true);
-        Accounts::set_link_ok(false);
-        DisplayEngine::update_notification(I18n::tr(S_DAEMON_OFFLINE));
+        StateMachine::post(event_link_failure(S_DAEMON_OFFLINE, true));
+        StateMachine::post(event_notify_id(NOTIF_LINK, S_DAEMON_OFFLINE));
         return false;
     }
     
@@ -110,8 +108,7 @@ bool ApiClient::fetch_status() {
     status_payload_t sp;
     if (!parse_status_payload(payload.c_str(), payload.length(), sp)) {
         LOG_API("Status payload is not a JSON object");
-        StateMachine::on_link_failure(nullptr, false);
-        Accounts::set_link_ok(false);
+        StateMachine::post(event_link_failure(-1, false));
         return false;
     }
 

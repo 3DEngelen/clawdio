@@ -3,6 +3,7 @@
 #include "../config/secrets.h"
 #include "../config/config.h"
 #include "../state/app_state.h"
+#include "../state/state_machine.h"
 #include "../utils/debug.h"
 
 #include <WiFi.h>
@@ -12,6 +13,18 @@
 // =============================================================
 
 static bool _initialized = false;
+
+// The connection status is owned here (written by the WiFi task, read by the API task: one byte).
+// Every change is also posted to the state machine, which is the only place that acts on it.
+static volatile uint8_t _status = APP_WIFI_OFF;
+
+wifi_status_t WiFiManager::status() { return (wifi_status_t)_status; }
+
+void WiFiManager::set_status(wifi_status_t s) {
+    if (_status == s) return;
+    _status = s;
+    StateMachine::post(event_wifi(s));
+}
 
 void WiFiManager::init() {
     WiFi.mode(WIFI_STA);
@@ -35,13 +48,13 @@ void WiFiManager::connect() {
             strncpy(pass, WIFI_PASSWORD, sizeof(pass) - 1);
         } else {
             LOG_WIFI("No credentials found, entering setup mode");
-            g_app_data.wifi_status = APP_WIFI_NEEDS_SETUP;
+            set_status(APP_WIFI_NEEDS_SETUP);
             return;
         }
     }
     
     LOG_WIFI("Connecting to: %s", ssid);
-    g_app_data.wifi_status = APP_WIFI_CONNECTING;
+    set_status(APP_WIFI_CONNECTING);
     
     WiFi.begin(ssid, pass);
     
@@ -52,39 +65,39 @@ void WiFiManager::connect() {
     }
     
     if (WiFi.status() == WL_CONNECTED) {
-        g_app_data.wifi_status = APP_WIFI_CONNECTED;
+        set_status(APP_WIFI_CONNECTED);
         LOG_WIFI("Connected! IP: %s, RSSI: %d dBm", 
                  WiFi.localIP().toString().c_str(), WiFi.RSSI());
                  
         // Sync time for contextual greetings (GMT-3 for Brazil)
         configTime(-10800, 0, "pool.ntp.org");
     } else {
-        g_app_data.wifi_status = APP_WIFI_FAILED;
+        set_status(APP_WIFI_FAILED);
         LOG_WIFI("Connection failed (status: %d)", WiFi.status());
     }
 }
 
 void WiFiManager::disconnect() {
     WiFi.disconnect();
-    g_app_data.wifi_status = APP_WIFI_OFF;
+    set_status(APP_WIFI_OFF);
     LOG_WIFI("Disconnected");
 }
 
 bool WiFiManager::is_connected() {
     bool connected = (WiFi.status() == WL_CONNECTED);
     
-    // Update shared state
-    if (connected && g_app_data.wifi_status != APP_WIFI_CONNECTED) {
-        g_app_data.wifi_status = APP_WIFI_CONNECTED;
-    } else if (!connected && g_app_data.wifi_status == APP_WIFI_CONNECTED) {
-        g_app_data.wifi_status = APP_WIFI_FAILED;
+    // Keep the status (and the state machine) in step with the radio
+    if (connected && status() != APP_WIFI_CONNECTED) {
+        set_status(APP_WIFI_CONNECTED);
+    } else if (!connected && status() == APP_WIFI_CONNECTED) {
+        set_status(APP_WIFI_FAILED);
     }
     
     return connected;
 }
 
 uint8_t WiFiManager::get_status() {
-    return (uint8_t)g_app_data.wifi_status;
+    return (uint8_t)status();
 }
 
 int8_t WiFiManager::get_rssi() {

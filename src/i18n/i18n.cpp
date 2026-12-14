@@ -1,5 +1,4 @@
 #include "i18n.h"
-#include "../state/app_state.h"
 
 // platformio.ini sets one -DCLAWDIO_LANG_<CODE> flag per language besides
 // English (flags carry no parentheses: sh on Linux CI rejects them). They are
@@ -34,7 +33,23 @@ static const int k_count = sizeof(k_langs) / sizeof(k_langs[0]);
 
 namespace I18n {
 
-    const char* tr(i18n_id_t id) { return i18n_text(k_langs, k_count, g_app_data.lang, id); }
+    // The current language code, two characters packed in one aligned 16-bit word: the logic task
+    // writes it (set_lang), the display task reads it (tr). One word is read or written whole, so
+    // a reader never sees half of a new code. Replaces the shared lang string of the old global app data (#82).
+    static volatile uint16_t _lang_packed = (uint16_t)('e' | ('n' << 8));
+
+    void set_lang(const char* code) {
+        uint16_t p = 0;
+        if (code && code[0]) p = (uint16_t)((uint8_t)code[0] | (code[1] ? ((uint8_t)code[1] << 8) : 0));
+        _lang_packed = p;
+    }
+    void get_lang(char out[3]) {
+        const uint16_t p = _lang_packed;
+        out[0] = (char)(p & 0xFF);
+        out[1] = (char)(p >> 8);
+        out[2] = '\0';
+    }
+    const char* tr(i18n_id_t id) { char code[3]; get_lang(code); return i18n_text(k_langs, k_count, code, id); }
     const char* tr(const char* code, i18n_id_t id) { return i18n_text(k_langs, k_count, code, id); }
     int count() { return k_count; }
     const char* code_at(int index) { return (index >= 0 && index < k_count) ? k_langs[index].code : k_langs[0].code; }

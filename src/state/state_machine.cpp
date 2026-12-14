@@ -5,13 +5,18 @@
 #include "accounts.h"
 #include "inbox_lock.h"
 #include "../api/status_payload.h"
+#include "notification_line.h"
 #include "../animation/anim_engine.h"
-#include "../display/display_engine.h"
+#include "../display/view_model.h"
+#include "../display/usage_view.h"
+#include "../display/health_view.h"
+#include "../display/header_strip.h"
 #include "../display/contextual_messenger.h"
 #include "../config/config.h"
 #include "../utils/debug.h"
 
 #include <Arduino.h>
+#include <stdio.h>
 #include <string.h>
 
 // =============================================================
@@ -22,9 +27,88 @@
 // shared data into the rules' inputs and applies what they return to the engines.
 static transition_state_t _st = transition_initial(0);
 static Inbox       _inbox(inbox_platform_lock());
+// NOTE: positional initialisation (the riscv32 GCC 8.4 mis-parses designated initialisers of nested aggregates).
+static const machine_data_t _data_initial = {
+    APP_WIFI_OFF,           // wifi_status
+    ACTIVITY_IDLE,          // activity
+    { 0, 0, 0, 0, 60, false, false, false, "",
+      TOKEN_WARNING_PCT, TOKEN_LOW_PCT, TOKEN_CRITICAL_PCT }, // tokens
+    0,                      // last_api_update_ms
+    true,                   // first_message_today
+    false,                  // weekly_reset
+    "",                     // last_error
+    ""                      // activity_detail
+};
+static machine_data_t D = _data_initial;     // the state machine's own data: logic task only
+static NotificationLine _line;               // the one owner of the Notification line (notification_line.h)
+static volatile uint8_t _activity_pub = ACTIVITY_IDLE;   // for the API task's poll interval (one byte, written by the logic task)
+
+// The display snapshot (view_model.h). _view is the working copy only the logic task touches;
+// _published is the copy the display task reads, replaced whole under the inbox lock seam.
+static display_view_t _view = display_view_initial();
+static display_view_t _published = display_view_initial();
+static uint32_t       _seq = 1;              // bumped on every publish that changed something
 static bool        _debug_override = false;
 static volatile bool _swap_requested = false;  // set while applying a swipe event, consumed by evaluate()
 static volatile bool _wake_requested = false;  // set by the display task (touch), consumed by evaluate()
+
+// --- The display snapshot ---
+
+static void _set_focus(bool on, const char *text) {
+    _view.focus = on;
+    if (on && text) {
+        strncpy(_view.focus_text, text, sizeof(_view.focus_text) - 1);
+        _view.focus_text[sizeof(_view.focus_text) - 1] = '\0';
+    }
+}
+
+// Each request restarts the mode's animation, even for the same mode (gauge_seq tells the compositor).
+static void _set_gauge(uint8_t mode) {
+    _view.gauge_mode = mode;
+    _view.gauge_seq++;
+}
+
+static uint8_t _wifi_icon(wifi_status_t w) {
+    if (w == APP_WIFI_CONNECTED) return 2;
+    if (w == APP_WIFI_CONNECTING || w == APP_WIFI_NEEDS_SETUP) return 1;   // setup: the AP is up and waiting, not a red X
+    return 0;
+}
+
+// Rebuilds everything derived from the current data, then publishes the snapshot if it changed.
+// Runs at the end of every logic-task entry point that can change what the screen shows.
+static void _publish() {
+    // Header strip: copy out of Accounts here, in the logic task, never in the display task.
+    {
+        Accounts::Guard guard;
+        header_view_t &hv = _view.header;
+        hv.account_count = Accounts::count();
+        hv.displayed = Accounts::displayed();
+        header_label(hv.label, sizeof(hv.label), Accounts::slot(hv.displayed).label, hv.displayed);
+        hv.hidden_attention = Accounts::hidden_needs_attention(D.tokens.critical_pct);
+    }
+    _view.wifi = _wifi_icon(D.wifi_status);
+    _activity_pub = D.activity;
+    strncpy(_view.notification, _line.text(), sizeof(_view.notification) - 1);
+    _view.notification[sizeof(_view.notification) - 1] = '\0';
+    strncpy(_view.detail, D.activity_detail, sizeof(_view.detail) - 1);
+    _view.detail[sizeof(_view.detail) - 1] = '\0';
+
+    if (memcmp(&_view, &_published, sizeof(_view)) == 0) return;
+    const inbox_lock_t &l = inbox_platform_lock();   // the lock seam of #81: a short critical section around one struct copy
+    if (l.lock) l.lock(l.ctx);
+    memcpy(&_published, &_view, sizeof(_view));
+    _seq++;
+    if (l.unlock) l.unlock(l.ctx);
+}
+
+uint32_t StateMachine::read_snapshot(display_view_t &out) {
+    const inbox_lock_t &l = inbox_platform_lock();
+    if (l.lock) l.lock(l.ctx);
+    memcpy(&out, &_published, sizeof(out));
+    const uint32_t seq = _seq;
+    if (l.unlock) l.unlock(l.ctx);
+    return seq;
+}
 
 // --- State name strings ---
 static const char* _state_names[] = {
@@ -42,65 +126,65 @@ static const char* _state_names[] = {
 static void _apply_display_chrome(app_state_t new_state) {
     // Apply Focus Mode and Gauge Mode for specific states
     if (new_state == STATE_CONNECTING_WIFI || new_state == STATE_BOOT) {
-        DisplayEngine::set_focus_mode(true, new_state == STATE_BOOT ? I18n::tr(S_HL_BOOTING) : I18n::tr(S_HL_CONNECTING));
-        DisplayEngine::set_gauge_mode(1); // GAUGE_MODE_LOADING
+        _set_focus(true, new_state == STATE_BOOT ? I18n::tr(S_HL_BOOTING) : I18n::tr(S_HL_CONNECTING));
+        _set_gauge(1); // GAUGE_MODE_LOADING
     } else if (new_state == STATE_WIFI_SETUP) {
-        DisplayEngine::set_focus_mode(true, I18n::tr(S_HL_SETUP_WIFI));
-        DisplayEngine::set_gauge_mode(1); // GAUGE_MODE_LOADING
+        _set_focus(true, I18n::tr(S_HL_SETUP_WIFI));
+        _set_gauge(1); // GAUGE_MODE_LOADING
     } else if (new_state == STATE_WIFI_FAILED) {
-        DisplayEngine::set_focus_mode(true, I18n::tr(S_HL_OFFLINE));
-        DisplayEngine::set_gauge_mode(0); // NORMAL
+        _set_focus(true, I18n::tr(S_HL_OFFLINE));
+        _set_gauge(0); // NORMAL
     } else if (new_state == STATE_ERROR) {
-        // g_app_data.last_error is a dynamic error-code string (not a
+        // D.last_error is a dynamic error-code string (not a
         // translatable literal) — left exactly as-is when present.
-        DisplayEngine::set_focus_mode(true, g_app_data.last_error[0] != '\0' ? g_app_data.last_error : I18n::tr(S_HL_API_ERROR));
-        DisplayEngine::set_gauge_mode(0); // NORMAL
+        _set_focus(true, D.last_error[0] != '\0' ? D.last_error : I18n::tr(S_HL_API_ERROR));
+        _set_gauge(0); // NORMAL
     } else if (new_state == STATE_RATE_LIMITED) {
-        DisplayEngine::set_focus_mode(true, I18n::tr(S_RATELIM_0));
-        DisplayEngine::set_gauge_mode(0); // NORMAL
+        _set_focus(true, I18n::tr(S_RATELIM_0));
+        _set_gauge(0); // NORMAL
     } else if (new_state == STATE_LOGIN_REQUIRED) {
         // "FACA LOGIN" (no cedilla) — the 5x7 bitmap font only covers ASCII
         // 32-126, matching the rest of the codebase's accent-free PT strings.
-        DisplayEngine::set_focus_mode(true, I18n::tr(S_LOGIN_0));
-        DisplayEngine::set_gauge_mode(0); // NORMAL
+        _set_focus(true, I18n::tr(S_LOGIN_0));
+        _set_gauge(0); // NORMAL
     } else if (new_state == STATE_SLEEPING || new_state == STATE_YAWNING) {
-        DisplayEngine::set_focus_mode(true, new_state == STATE_SLEEPING ? "Zzz..." : "");
-        DisplayEngine::set_gauge_mode(5); // GAUGE_MODE_OFF
+        _set_focus(true, new_state == STATE_SLEEPING ? "Zzz..." : "");
+        _set_gauge(5); // GAUGE_MODE_OFF
     } else if (new_state == STATE_CELEBRATION) {
-        DisplayEngine::set_focus_mode(true, ""); // Just the mascot
-        DisplayEngine::set_gauge_mode(0); // NORMAL
+        _set_focus(true, ""); // Just the mascot
+        _set_gauge(0); // NORMAL
     } else {
-        DisplayEngine::set_focus_mode(false, "");
+        _set_focus(false, "");
 
         // Percentage/"Used" text competes visually with the mascot + gauge
         // during activities, so hide it for those and restore it otherwise.
         bool is_activity = (new_state == STATE_THINKING || new_state == STATE_READING ||
                              new_state == STATE_WORKING || new_state == STATE_COMPILING);
-        DisplayEngine::set_usage_visible(!is_activity);
+        _view.usage_visible = !is_activity;
 
         // Gauge dynamic colors for activities
         if (new_state == STATE_THINKING) {
-            DisplayEngine::set_gauge_mode(3); // GAUGE_MODE_PULSE_BLUE
+            _set_gauge(3); // GAUGE_MODE_PULSE_BLUE
         } else if (new_state == STATE_READING) {
-            DisplayEngine::set_gauge_mode(2); // GAUGE_MODE_RADAR
+            _set_gauge(2); // GAUGE_MODE_RADAR
         } else if (new_state == STATE_COMPILING) {
-            DisplayEngine::set_gauge_mode(1); // GAUGE_MODE_LOADING (spinner fits "building")
+            _set_gauge(1); // GAUGE_MODE_LOADING (spinner fits "building")
         } else if (new_state == STATE_ANSWER_FINISHED) {
-            DisplayEngine::set_gauge_mode(4); // GAUGE_MODE_PULSE_GREEN
+            _set_gauge(4); // GAUGE_MODE_PULSE_GREEN
         } else if (new_state == STATE_COOL) {
-            DisplayEngine::set_gauge_mode(6); // GAUGE_MODE_CYBERPUNK
+            _set_gauge(6); // GAUGE_MODE_CYBERPUNK
         } else if (new_state == STATE_IDLE) {
-            DisplayEngine::set_gauge_mode(7); // GAUGE_MODE_BREATHING
+            _set_gauge(7); // GAUGE_MODE_BREATHING
         } else {
-            DisplayEngine::set_gauge_mode(0); // GAUGE_MODE_NORMAL
+            _set_gauge(0); // GAUGE_MODE_NORMAL
         }
     }
 
     // The CLI's "show me any expression on demand" mode: whatever state was
     // forced, always show just the mascot — overrides everything above.
     if (_debug_override) {
-        DisplayEngine::set_focus_mode(true, "");
-        DisplayEngine::set_gauge_mode(0);
+        _set_focus(true, "");
+        _set_gauge(0);
     }
 }
 
@@ -112,23 +196,20 @@ static void _apply_state(app_state_t new_state, uint32_t now) {
     const state_anim_map_t *map = get_state_anim_map(new_state);
     const transition_enter_plan_t plan = transition_enter(_st, new_state, now, map);
 
-    g_app_data.previous_state = old_state;
-    g_app_data.current_state = new_state;
-
     LOG_STATE("Transition: %s -> %s",
               StateMachine::state_name(old_state),
               StateMachine::state_name(new_state));
 
-    // Notify messenger
-    ContextualMessenger::on_state_change(new_state);
-
     _apply_display_chrome(new_state);
+
+    // Notify messenger (it asks for its narration through line())
+    ContextualMessenger::on_state_change(new_state);
 
     if (map) {
         AnimEngine::set_base_anim(plan.base);
         AnimEngine::play(plan.play, true);
         if (plan.queue != ANIM_NONE) AnimEngine::queue(plan.queue);
-        DisplayEngine::set_brightness(map->backlight);
+        _view.brightness = map->backlight;
     }
 }
 
@@ -136,23 +217,31 @@ static void _apply_state(app_state_t new_state, uint32_t now) {
 
 void StateMachine::init() {
     _st = transition_initial(millis());
+    D = _data_initial;
+    _line.reset();
+    _view = display_view_initial();
+    _debug_override = false;
+    _swap_requested = false;
+    _wake_requested = false;
+    _activity_pub = ACTIVITY_IDLE;
+    _publish();
     LOG_STATE("State Machine initialized");
 }
 
 static uint32_t _random_bits(void *) { return esp_random(); }
 
-static bool _evaluate(uint32_t now) {
+static bool _evaluate_rules(uint32_t now) {
     if (_debug_override) return false;
 
     transition_inputs_t in;
-    in.wifi                = g_app_data.wifi_status;
-    in.activity            = g_app_data.activity;
+    in.wifi                = D.wifi_status;
+    in.activity            = D.activity;
     in.hidden_activity     = ACTIVITY_IDLE;
     // Only the states that read the hidden Account's activity take the Accounts lock.
     if (_st.current == STATE_IDLE || _st.current == STATE_SLEEPING || _st.current == STATE_YAWNING) {
         in.hidden_activity = Accounts::hidden_activity();
     }
-    const token_data_t &t  = g_app_data.tokens;
+    const token_data_t &t  = D.tokens;
     in.session_pct         = t.session_pct;
     in.warning_pct         = t.warning_pct;
     in.low_pct             = t.low_pct;
@@ -160,8 +249,8 @@ static bool _evaluate(uint32_t now) {
     // Unknown usage (ADR 0004): nothing was ever reported - not valid, not an old reading
     // reused, and the 0 is just the initial value. It must not read as 0%.
     in.usage_known         = t.valid || t.stale || t.session_pct != 0;
-    in.weekly_reset        = g_app_data.weekly_reset;
-    in.first_message_today = g_app_data.first_message_today;
+    in.weekly_reset        = D.weekly_reset;
+    in.first_message_today = D.first_message_today;
     in.swap_requested      = _swap_requested;
     in.wake_requested      = _wake_requested;
     _swap_requested = false;
@@ -170,10 +259,10 @@ static bool _evaluate(uint32_t now) {
     transition_random_t rng = { _random_bits, nullptr };
     const transition_result_t r = transition_evaluate(_st, in, now, rng);
 
-    if (r.consume_weekly_reset)  g_app_data.weekly_reset = false;
-    if (r.consume_first_message) g_app_data.first_message_today = false;
+    if (r.consume_weekly_reset)  D.weekly_reset = false;
+    if (r.consume_first_message) D.first_message_today = false;
     if (r.play != ANIM_NONE)     AnimEngine::play(r.play, true);
-    if (r.deep_sleep_text)       DisplayEngine::set_focus_mode(true, "...");
+    if (r.deep_sleep_text)       _set_focus(true, "...");
 
     if (r.changed) {
         _apply_state(r.next, now);
@@ -182,10 +271,19 @@ static bool _evaluate(uint32_t now) {
     return false;
 }
 
+// Evaluates the transitions, then publishes: a transition changes what the screen shows.
+static bool _evaluate(uint32_t now) {
+    const bool changed = _evaluate_rules(now);
+    _line.tick(now);
+    _publish();
+    return changed;
+}
+
 bool StateMachine::evaluate() { return _evaluate(millis()); }
 
 void StateMachine::force_state(app_state_t new_state) {
     _apply_state(new_state, millis());
+    _publish();
 }
 
 app_state_t StateMachine::get_state() {
@@ -204,6 +302,7 @@ static void _enter_debug_state(app_state_t state, uint32_t now) {
     // re-apply chrome unconditionally so re-selecting the on-screen
     // expression still (re)engages the debug "just the mascot" look.
     _apply_display_chrome(_st.current);
+    _publish();
 }
 
 void StateMachine::enter_debug_state(app_state_t state) { _enter_debug_state(state, millis()); }
@@ -211,14 +310,11 @@ void StateMachine::enter_debug_state(app_state_t state) { _enter_debug_state(sta
 void StateMachine::exit_debug_override() {
     _debug_override = false;
     _apply_display_chrome(_st.current);
+    _publish();
 }
 
 bool StateMachine::is_debug_override() {
     return _debug_override;
-}
-
-void StateMachine::request_wake() {
-    _wake_requested = true;
 }
 
 void StateMachine::on_account_swap() {
@@ -233,17 +329,18 @@ void StateMachine::on_account_reading(uint8_t index, bool displayed, account_t &
     }
     a.activity = transition_reading_activity(a.activity, a.err);
     if (transition_weekly_reset_seen(displayed, prev_session_pct, a.session_pct, prev_weekly_pct, a.weekly_pct)) {
-        g_app_data.weekly_reset = true;
+        D.weekly_reset = true;
     }
 }
 
 void StateMachine::on_link_failure(const char *message, bool usage_invalid) {
-    if (usage_invalid) g_app_data.tokens.valid = false;
+    if (usage_invalid) D.tokens.valid = false;
     if (message) {
-        strncpy(g_app_data.last_error, message, sizeof(g_app_data.last_error) - 1);
-        g_app_data.last_error[sizeof(g_app_data.last_error) - 1] = '\0';
+        strncpy(D.last_error, message, sizeof(D.last_error) - 1);
+        D.last_error[sizeof(D.last_error) - 1] = '\0';
     }
-    g_app_data.activity = ACTIVITY_ERROR;
+    D.activity = ACTIVITY_ERROR;
+    _publish();
 }
 
 // --- Inbox: post from any task, apply in the logic task's tick ---
@@ -280,53 +377,133 @@ static void _apply_account(uint8_t index, const status_account_t &p) {
     StateMachine::on_account_reading(index, index == Accounts::displayed(), a, prev_session, prev_weekly, p.has_err);
 }
 
+// Copies the displayed Account's slot into the machine's own data (tokens, activity, error): the
+// state machine, the mascot and the gauges stay single-instance. 'det' belongs to account 1 and
+// is cleared when account 2 is displayed. Logic task only (the Accounts lock is taken inside).
+static void _bind_displayed() {
+    Accounts::Guard g;
+    const account_t &a = Accounts::slot(Accounts::displayed());
+    token_data_t &t = D.tokens;
+    t.session_pct       = a.session_pct;
+    t.session_reset_min = a.session_reset_min;
+    t.weekly_pct        = a.weekly_pct;
+    t.weekly_reset_min  = a.weekly_reset_min;
+    t.valid             = a.valid;
+    // A down source has no fresh reading: keep the last one, dimmed and "~"-marked.
+    t.stale             = a.stale || health_forces_stale(a.hs);
+    D.activity = a.activity;
+    _copy_str(D.last_error, sizeof(D.last_error), a.err);
+    if (Accounts::displayed() != 0) D.activity_detail[0] = '\0';
+}
+
+static bool _is_login_error(const char *err) {
+    return strcmp(err, "token_expired") == 0 || strcmp(err, "no_token") == 0;
+}
+
+// What the displayed Account's data shows on the Notification line, as the NOTICE priority. Nothing
+// to say clears it, so the narration or the Detail underneath shows again.
+static void _refresh_notice(uint32_t now) {
+    Accounts::Guard g;
+    const token_data_t &t = D.tokens;
+    const account_t &a = Accounts::slot(Accounts::displayed());
+    const health_notice_t hn = health_notice(a.hs, D.last_error);
+    const char *text = "";
+    char buf[40];
+
+    if (!t.valid && _is_login_error(D.last_error)) {
+        text = I18n::tr(S_LOGIN_0);
+    } else if (hn == HN_TOKEN_EXPIRED) {
+        text = I18n::tr(S_SRC_TOKEN);
+    } else if (hn == HN_RATE_LIMITED) {
+        const uint32_t mins = health_retry_minutes(a.poll_sec);
+        if (mins) snprintf(buf, sizeof(buf), I18n::tr(S_SRC_RATE), (unsigned)mins);
+        else      snprintf(buf, sizeof(buf), "%s", I18n::tr(S_SRC_RATE_SOON));
+        text = buf;
+    } else if (hn == HN_DOWN) {
+        text = I18n::tr(S_SRC_DOWN);
+    } else if (!t.valid && !t.stale) {
+        text = I18n::tr(S_AUTH_FAILED);
+    } else if (t.stale) {
+        text = I18n::tr(S_DATA_STALE);
+    } else if (hn == HN_DEGRADED) {
+        text = I18n::tr(S_SRC_DEGRADED);   // small marker: fallback source
+    }
+    _line.set(NOTIF_NOTICE, text, now);
+}
+
+// Feeds the usage numbers of the bound Account into the snapshot (what the display shows as gauge,
+// percentage, countdown and weekly readout), and the notice. A reading has arrived from here on.
+static void _publish_usage(uint32_t now) {
+    const token_data_t &t = D.tokens;
+    _view.has_reading = true;
+    _view.session.known = true;
+    _view.session.used_pct = t.session_pct;
+    _view.session.reset_sec = t.session_reset_min * 60u;
+    _view.session.level = usage_level(t.session_pct, t.warning_pct, t.low_pct);
+    _view.weekly.known = true;
+    _view.weekly.used_pct = t.weekly_pct;
+    _view.weekly.reset_sec = t.weekly_reset_min * 60u;
+    _view.weekly.level = usage_level(t.weekly_pct, t.warning_pct, t.low_pct);
+    _view.stale = t.stale;
+    _refresh_notice(now);
+}
+
 // Applies one parsed Status payload (logic task). This is what the API client used to do
 // field by field on its own task.
 static void _apply_status(const status_payload_t &sp, uint32_t now) {
-    // Slots, bind and publish form one step: a touch swap must not see (or bind)
-    // half-updated slots. Nothing below blocks.
+    // Slots, bind and publish form one step: nothing below blocks.
     Accounts::Guard accounts_guard;
     Accounts::set_count(sp.has_a2 ? 2 : 1);
     _apply_account(0, sp.account[0]);
     if (sp.has_a2) _apply_account(1, sp.account[1]);
 
-    if (sp.account[0].has_pi) g_app_data.tokens.poll_interval_sec = sp.account[0].pi;
+    if (sp.account[0].has_pi) D.tokens.poll_interval_sec = sp.account[0].pi;
 
     // GUI-configurable usage-% thresholds (Settings page). Omitted entirely by payloads
     // that don't set them (e.g. the CLI): the field keeps whatever it was (config.h's
     // TOKEN_*_PCT on first boot).
-    if (sp.has_twp) g_app_data.tokens.warning_pct = sp.twp;
-    if (sp.has_tlp) g_app_data.tokens.low_pct = sp.tlp;
-    if (sp.has_tcp) g_app_data.tokens.critical_pct = sp.tcp;
+    if (sp.has_twp) D.tokens.warning_pct = sp.twp;
+    if (sp.has_tlp) D.tokens.low_pct = sp.tlp;
+    if (sp.has_tcp) D.tokens.critical_pct = sp.tcp;
 
-    if (sp.has_src) _copy_str(g_app_data.tokens.source, sizeof(g_app_data.tokens.source), sp.src);
-    else            strcpy(g_app_data.tokens.source, "api");
+    if (sp.has_src) _copy_str(D.tokens.source, sizeof(D.tokens.source), sp.src);
+    else            strcpy(D.tokens.source, "api");
 
     // 'lang': UI language. Omitted payloads (e.g. from the CLI) leave the current value
     // untouched: a single dropped or malformed packet must not flip the language back.
-    if (sp.has_lang) _copy_str(g_app_data.lang, sizeof(g_app_data.lang), sp.lang);
+    if (sp.has_lang) I18n::set_lang(sp.lang);
 
-    if (sp.has_det) _copy_str(g_app_data.activity_detail, sizeof(g_app_data.activity_detail), sp.det);
-    else            g_app_data.activity_detail[0] = '\0';
+    if (sp.has_det) _copy_str(D.activity_detail, sizeof(D.activity_detail), sp.det);
+    else            D.activity_detail[0] = '\0';
 
-    // Rebind the displayed account into g_app_data (tokens, activity, error), then show it.
-    // 'det' belongs to account 1 and is cleared by bind() when account 2 is displayed.
+    // Rebind the displayed account (tokens, activity, error), then show it.
     Accounts::set_link_ok(true);
-    Accounts::bind();
-    Accounts::publish();
+    _bind_displayed();
+    _line.clear(NOTIF_LINK);    // the Daemon answered: a link message is over
+    _publish_usage(now);
 
-    g_app_data.tokens.fresh = true;
-    g_app_data.last_api_update_ms = now;
+    D.tokens.fresh = true;
+    D.last_api_update_ms = now;
 
     LOG_API("Status: 5h=%d%% (reset %luh %02lum), 7d=%d%%",
-            g_app_data.tokens.session_pct,
-            (unsigned long)(g_app_data.tokens.session_reset_min / 60), (unsigned long)(g_app_data.tokens.session_reset_min % 60),
-            g_app_data.tokens.weekly_pct);
+            D.tokens.session_pct,
+            (unsigned long)(D.tokens.session_reset_min / 60), (unsigned long)(D.tokens.session_reset_min % 60),
+            D.tokens.weekly_pct);
 }
 
 bool StateMachine::post(const event_t &e) { return _inbox.post(e); }
 
 Inbox &StateMachine::inbox() { return _inbox; }
+
+NotificationLine &StateMachine::line() { return _line; }
+const char *StateMachine::activity_detail() { return D.activity_detail; }
+activity_t StateMachine::activity() { return (activity_t)_activity_pub; }
+machine_data_t &StateMachine::test_data() { return D; }
+
+void StateMachine::show_focus_text(const char *text) {
+    _set_focus(true, text);
+    _publish();
+}
 
 void StateMachine::apply_pending(uint32_t now_ms) {
     // The event is a local copy: the inbox lock is not held while it is applied.
@@ -336,10 +513,36 @@ void StateMachine::apply_pending(uint32_t now_ms) {
             case EVENT_STATUS:
                 _apply_status(e.status, now_ms);
                 break;
+            case EVENT_LINK_FAILURE:
+                if (e.link.mark_error) {
+                    on_link_failure(e.link.message_id >= 0 ? I18n::tr((i18n_id_t)e.link.message_id) : nullptr,
+                                    e.link.usage_invalid);
+                }
+                // Without a live daemon nobody is "working" (Accounts::set_link_ok).
+                Accounts::set_link_ok(false);
+                break;
+            case EVENT_WIFI:
+                D.wifi_status = e.wifi;
+                break;
+            case EVENT_WAKE:
+                _wake_requested = true;
+                break;
+            case EVENT_NOTIFY:
+                _line.set(e.notify.prio,
+                          e.notify.text_id >= 0 ? I18n::tr((i18n_id_t)e.notify.text_id) : e.notify.text,
+                          now_ms, e.notify.duration_ms);
+                break;
             case EVENT_SWIPE:
                 // Left and right both pick "the other Account": at most two exist. The
                 // Displayed account is not persisted (ADR 0003); boot shows account 1.
-                if (Accounts::select(1 - Accounts::displayed())) on_account_swap();
+                if (Accounts::select(1 - Accounts::displayed())) {
+                    // Takes effect on the screen at once once the daemon link is up.
+                    if (Accounts::link_ok()) {
+                        _bind_displayed();
+                        _publish_usage(now_ms);
+                    }
+                    on_account_swap();
+                }
                 break;
             case EVENT_DEBUG:
                 // Control-panel debug override: force any single state on screen (the
@@ -352,6 +555,8 @@ void StateMachine::apply_pending(uint32_t now_ms) {
                 break;
         }
     }
+    _line.tick(now_ms);
+    _publish();
 }
 
 bool StateMachine::tick(uint32_t now_ms) {

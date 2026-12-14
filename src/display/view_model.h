@@ -10,6 +10,14 @@
 // fills it, the compositor consumes it. Pure, no hardware, no lock: the
 // Header strip reads Accounts through the snapshot below, never directly.
 //
+// THE SNAPSHOT (ticket #82). The state machine (logic task) owns the one working copy and
+// publishes it; the display task copies the published one under a short critical section
+// (StateMachine::read_snapshot) and hands it to DisplayEngine::apply(). The display task reads
+// nothing else of the state machine: this struct is everything the screen needs. Besides the
+// usage numbers it carries the display-affecting results of a state change (Focus mode and its
+// text, whether the usage block shows, the gauge mode, the backlight target, the WiFi icon),
+// so no other task calls the engine.
+//
 // The compositor (display_engine.cpp) keeps one of these and hands it to the Board layout
 // (Core2: hero_layout.cpp). Zero-initialised (`display_view_t v = {};`) means Unknown usage,
 // never 0%; the engine's own pre-reading placeholder is the documented exception recorded by
@@ -17,6 +25,7 @@
 // =============================================================
 
 #include <stdint.h>
+#include <string.h>
 #include "usage_view.h"      // usage_level_t
 #include "header_strip.h"    // header_dot_t, ACCOUNT_LABEL_LEN
 
@@ -33,7 +42,9 @@ typedef struct {
     uint8_t      account_count;                 // strip shows only with 2 or more (header_strip_active)
     uint8_t      displayed;                     // index of the Displayed account
     char         label[ACCOUNT_LABEL_LEN + 1];  // Displayed account's Label as shown (header_label applied)
-    header_dot_t hidden_dot;                    // the other Account's Activity dot
+    header_dot_t hidden_dot;                    // the other Account's Activity dot, as drawn (the compositor
+                                                // derives it from hidden_attention and the clock: it pulses)
+    bool         hidden_attention;              // the other Account is working or at a limit (snapshot input)
 } header_view_t;
 
 typedef struct {
@@ -43,4 +54,28 @@ typedef struct {
     char                notification[32];   // Notification line text ("" = none)
     char                detail[32];         // Detail text ("" = none)
     header_view_t       header;      // Core2 two-Account builds; ignored where HAS_HEADER_STRIP is 0
+
+    // --- State machine outputs the compositor applies (ticket #82) ---
+    bool                has_reading;    // a Status reading arrived; false = the engine's pre-reading placeholder stays
+    bool                focus;          // Focus mode: centred mascot with a large status text
+    char                focus_text[32]; // the Focus mode text (meaningful when focus)
+    bool                usage_visible;  // the percentage/"Used" block shows
+    uint8_t             gauge_mode;     // gauge_renderer.h's gauge_mode_t
+    uint8_t             gauge_seq;      // bumped on every gauge mode request: setting a mode restarts its animation
+    uint8_t             brightness;     // backlight target; the compositor fades towards it
+    uint8_t             wifi;           // WiFi icon: 0 off, 1 connecting, 2 connected
 } display_view_t;
+
+// The view before any reading, and the initial published snapshot: the placeholder the baseline
+// renders record (used 0 drawn as a number, see docs/architecture.md), Focus mode off.
+static inline display_view_t display_view_initial() {
+    display_view_t v;
+    memset(&v, 0, sizeof(v));
+    v.session.known = true; v.session.level = USAGE_OK;
+    v.weekly.known = true;  v.weekly.level = USAGE_OK;
+    v.header.account_count = 1;
+    v.header.hidden_dot = HDOT_OFF;
+    v.usage_visible = true;
+    v.brightness = 255;     // BL_BRIGHTNESS_FULL
+    return v;
+}

@@ -58,7 +58,7 @@
 // --- API Polling ---
 #define API_POLL_NORMAL_MS   5000   // Normal polling interval
 #define API_POLL_ACTIVE_MS   2000   // While Claude is active
-// g_app_data.activity only updates when this poll fires, and waking up out
+// The Activity only updates when this poll fires, and waking up out
 // of STATE_SLEEPING depends on seeing fresh activity — so this is directly
 // how long a real wake-up can take to even be noticed. Use the ACTIVE tier,
 // not NORMAL: this endpoint is the local daemon, not the rate-limited

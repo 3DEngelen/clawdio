@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <string.h>
 #include "../api/status_payload.h"   // the parsed Status payload is the Status event's data
+#include "app_state.h"                // wifi_status_t
+#include "notification_line.h"        // notif_prio_t, NOTIF_TEXT_LEN
 
 // =============================================================
 // Inbox - the bounded queue between every other task and the logic task
@@ -24,6 +26,13 @@
 //   EVENT_SWIPE   touch swipe left/right. Kept in order, never coalesced.
 //   EVENT_DEBUG   the control panel's debug state override ("auto" or a forced state).
 //                 Coalesces: latest wins (it is a setting, not a gesture).
+//   EVENT_WIFI    the WiFi task's connection status. Coalesces: latest wins (a level, not a gesture).
+//   EVENT_WAKE    touch asks to wake from SLEEPING/YAWNING. One flag: several are one request.
+//   EVENT_LINK_FAILURE  the API task could not reach the Daemon or got an unusable answer.
+//                 Coalesces: latest wins. A newer Status payload discards a pending failure (the
+//                 poll that followed it worked); a failure never discards a pending payload.
+//   EVENT_NOTIFY  a message for the Notification line from another task ("Searching PC...").
+//                 Coalesces: latest wins (the line shows one message per priority anyway).
 //
 // OVERFLOW RULE (bounded, static, never grows, never blocks)
 //   Status and debug overrides have one slot each, so they cannot overflow and can never
@@ -34,7 +43,8 @@
 //   payloads arrive; it can be dropped only by more than SWIPE_CAPACITY swipes between
 //   two logic ticks (500 ms), which a finger cannot do.
 //
-// take() order: the Status payload, then swipes oldest first, then the debug override.
+// take() order: the Status payload, the link failure, the WiFi status, the notification,
+// swipes oldest first, the wake request, then the debug override.
 // Order between different kinds is not preserved (each kind is independent state).
 //
 // THE LOCK is a seam: inbox_lock_t is two function pointers. Firmware passes a FreeRTOS
@@ -52,7 +62,11 @@ typedef enum : uint8_t {
     EVENT_NONE = 0,
     EVENT_STATUS,
     EVENT_SWIPE,
-    EVENT_DEBUG
+    EVENT_DEBUG,
+    EVENT_WIFI,
+    EVENT_WAKE,
+    EVENT_LINK_FAILURE,
+    EVENT_NOTIFY
 } event_kind_t;
 
 typedef enum : uint8_t { SWIPE_LEFT = 0, SWIPE_RIGHT } swipe_dir_t;
@@ -62,12 +76,33 @@ typedef struct {
     app_state_t  state;     // valid when force == FORCE_STATE
 } debug_event_t;
 
+// A poll that failed. The state machine decides what it means (an error Activity, the usage
+// reading no longer valid, the Accounts' link down). message_id is an i18n id resolved by the logic
+// task (-1 = no message), so the posting task never reads the language.
+typedef struct {
+    int16_t message_id;     // i18n_id_t or -1: becomes the error text
+    bool    usage_invalid;  // also mark the usage reading not valid
+    bool    mark_error;     // false: only the link is down (no error Activity, e.g. WiFi is off)
+} link_failure_event_t;
+
+// A message for the Notification line: text_id (i18n_id_t, resolved by the logic task) or, when
+// -1, the literal text. Empty text clears the priority's slot.
+typedef struct {
+    notif_prio_t prio;
+    int16_t      text_id;
+    uint32_t     duration_ms;   // 0 = until replaced or cleared
+    char         text[NOTIF_TEXT_LEN];
+} notify_event_t;
+
 typedef struct {
     event_kind_t kind;
     union {
-        status_payload_t status;
-        swipe_dir_t      swipe;
-        debug_event_t    debug;
+        status_payload_t     status;
+        swipe_dir_t          swipe;
+        debug_event_t        debug;
+        wifi_status_t        wifi;
+        link_failure_event_t link;
+        notify_event_t       notify;
     };
 } event_t;
 
@@ -87,6 +122,30 @@ static inline event_t event_debug_state(app_state_t s) {
 static inline event_t event_debug_auto() {
     event_t e; memset(&e, 0, sizeof(e));
     e.kind = EVENT_DEBUG; e.debug.force = FORCE_AUTO; e.debug.state = STATE_BOOT; return e;
+}
+
+static inline event_t event_wifi(wifi_status_t w) {
+    event_t e; memset(&e, 0, sizeof(e));
+    e.kind = EVENT_WIFI; e.wifi = w; return e;
+}
+static inline event_t event_wake() {
+    event_t e; memset(&e, 0, sizeof(e));
+    e.kind = EVENT_WAKE; return e;
+}
+static inline event_t event_link_failure(int16_t message_id, bool usage_invalid, bool mark_error = true) {
+    event_t e; memset(&e, 0, sizeof(e));
+    e.kind = EVENT_LINK_FAILURE; e.link.message_id = message_id;
+    e.link.usage_invalid = usage_invalid; e.link.mark_error = mark_error; return e;
+}
+static inline event_t event_notify_id(notif_prio_t prio, int16_t text_id, uint32_t duration_ms = 0) {
+    event_t e; memset(&e, 0, sizeof(e));
+    e.kind = EVENT_NOTIFY; e.notify.prio = prio; e.notify.text_id = text_id; e.notify.duration_ms = duration_ms; return e;
+}
+static inline event_t event_notify_text(notif_prio_t prio, const char *text, uint32_t duration_ms = 0) {
+    event_t e; memset(&e, 0, sizeof(e));
+    e.kind = EVENT_NOTIFY; e.notify.prio = prio; e.notify.text_id = -1; e.notify.duration_ms = duration_ms;
+    if (text) strncpy(e.notify.text, text, sizeof(e.notify.text) - 1);
+    return e;
 }
 
 class Inbox {
@@ -115,5 +174,12 @@ private:
     uint8_t       _swipe_head = 0, _swipe_n = 0;
     debug_event_t _debug;
     bool          _has_debug = false;
+    wifi_status_t _wifi = APP_WIFI_OFF;
+    bool          _has_wifi = false;
+    bool          _has_wake = false;
+    link_failure_event_t _link;
+    bool          _has_link = false;
+    notify_event_t _notify;
+    bool          _has_notify = false;
     uint32_t      _dropped_swipes = 0;
 };

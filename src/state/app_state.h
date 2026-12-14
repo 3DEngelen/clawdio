@@ -80,29 +80,23 @@ typedef struct {
     uint8_t  critical_pct;      // 'tcp': >= this -> ENDING/OVERLOADED
 } token_data_t;
 
-// --- Shared App Data ---
-// NOT protected by a mutex. Written only by the logic task (state_machine.h has the
-// threading rules and the known exceptions); other tasks post events and may read.
+// --- State machine data ---
+// What the state machine keeps between ticks. It is private to state_machine.cpp (the logic task
+// is its only reader and writer); there is no global instance any more. Other tasks post events
+// and read the published display snapshot (display/view_model.h). Only a test reaches it, through
+// StateMachine::test_data().
 typedef struct {
-    app_state_t   current_state;
-    app_state_t   previous_state;
     wifi_status_t wifi_status;
     activity_t    activity;
     token_data_t  tokens;
-    uint32_t      last_activity_ms;    // Timestamp of last non-idle activity
     uint32_t      last_api_update_ms;  // Timestamp of last successful API poll
     bool          first_message_today; // Flag for LOVE animation trigger
     bool          weekly_reset;        // Flag for CELEBRATION trigger
     char          last_error[64];      // Last error message from API
     char          activity_detail[32]; // 'det': what Claude's actually doing
-                                        // (e.g. "Lendo main.py"), shown instead
-                                        // of canned messages when non-empty
-    char          lang[3];             // 'lang': UI language, "en" default, "pt", "nl"...
-                                        // (text lookup lives in src/i18n; unknown -> English)
-} app_data_t;
-
-// --- Global shared data instance ---
-extern app_data_t g_app_data;
+                                       // (e.g. "Lendo main.py"), shown instead
+                                       // of canned messages when non-empty
+} machine_data_t;
 
 // --- State → Animation mapping ---
 typedef struct {

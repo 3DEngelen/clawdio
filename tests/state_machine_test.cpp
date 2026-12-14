@@ -5,8 +5,10 @@
 // values are written from the documented behaviour (docs/architecture.md and
 // the rules in state_machine.cpp before the extraction), not computed by code.
 // The one deliberate addition is the Unknown usage rule (ADR 0004).
+#include "Arduino.h"
 #include "state_stubs.h"
 #include "../src/state/state_machine.h"
+#include "../src/i18n/i18n_ids.h"
 #include "../src/config/config.h"
 
 #include <stdio.h>
@@ -15,6 +17,9 @@
 static int g_checks = 0, g_failed = 0;
 #define CHECK(cond, ...) do { g_checks++; if (!(cond)) { g_failed++; printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+static machine_data_t &MD() { return StateMachine::test_data(); }
+// Touch asks to wake: an event, applied by the logic task before the next evaluation.
+static void wake() { StateMachine::post(event_wake()); StateMachine::apply_pending(millis()); }
 static const uint32_t T0 = 1000000;   // arbitrary clock origin, state entered here
 
 // Put the machine in `s` (entered at T0) with the given inputs; Usage is a valid reading.
@@ -27,19 +32,19 @@ static void arrange(app_state_t s, activity_t act, int pct, uint32_t in_ms,
     HostState::set_millis(T0);
     StateMachine::exit_debug_override();
     StateMachine::init();
-    g_app_data.tokens.warning_pct = TOKEN_WARNING_PCT;
-    g_app_data.tokens.low_pct = TOKEN_LOW_PCT;
-    g_app_data.tokens.critical_pct = TOKEN_CRITICAL_PCT;
-    g_app_data.tokens.session_pct = (uint8_t)pct;
-    g_app_data.tokens.valid = true;
-    g_app_data.tokens.stale = false;
-    g_app_data.wifi_status = wifi;
-    g_app_data.activity = ACTIVITY_IDLE;
-    g_app_data.weekly_reset = false;
-    g_app_data.first_message_today = false;
-    g_app_data.last_error[0] = '\0';
+    MD().tokens.warning_pct = TOKEN_WARNING_PCT;
+    MD().tokens.low_pct = TOKEN_LOW_PCT;
+    MD().tokens.critical_pct = TOKEN_CRITICAL_PCT;
+    MD().tokens.session_pct = (uint8_t)pct;
+    MD().tokens.valid = true;
+    MD().tokens.stale = false;
+    MD().wifi_status = wifi;
+    MD().activity = ACTIVITY_IDLE;
+    MD().weekly_reset = false;
+    MD().first_message_today = false;
+    MD().last_error[0] = '\0';
     StateMachine::force_state(s);
-    g_app_data.activity = act;
+    MD().activity = act;
     HostState::set_millis(T0 + in_ms);
     HostState::reset_log();
 }
@@ -112,12 +117,12 @@ static void test_idle_and_thresholds() {
 
     // Thresholds are the Daemon's, not the defaults.
     arrange(STATE_IDLE, ACTIVITY_IDLE, 30, 0);
-    g_app_data.tokens.warning_pct = 30; g_app_data.tokens.low_pct = 60; g_app_data.tokens.critical_pct = 90;
+    MD().tokens.warning_pct = 30; MD().tokens.low_pct = 60; MD().tokens.critical_pct = 90;
     StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_LOW_TOKENS, "custom warning threshold");
-    g_app_data.tokens.session_pct = 60; HostState::set_millis(T0 + 10); StateMachine::evaluate();
+    MD().tokens.session_pct = 60; HostState::set_millis(T0 + 10); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_SAD, "custom low threshold");
-    g_app_data.tokens.session_pct = 90; HostState::set_millis(T0 + 20); StateMachine::evaluate();
+    MD().tokens.session_pct = 90; HostState::set_millis(T0 + 20); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_ENDING, "custom critical threshold");
 
     // LOW_TOKENS <-> SAD <-> ENDING <-> OVERLOADED, and the way back down.
@@ -220,29 +225,29 @@ static void test_sleep_and_wake() {
     // The idle clock restarts after leaving IDLE.
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
     for (ticks = 0; ticks < 400; ticks++) { HostState::set_millis(T0 + ticks * 500u); StateMachine::evaluate(); }
-    g_app_data.activity = ACTIVITY_THINKING; HostState::set_millis(T0 + 400 * 500u); StateMachine::evaluate();
+    MD().activity = ACTIVITY_THINKING; HostState::set_millis(T0 + 400 * 500u); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_THINKING || StateMachine::get_state() == STATE_LOVE, "left idle: %s", StateMachine::state_name(StateMachine::get_state()));  // LOVE if an earlier wake-up is still pending
     HostState::set_millis(T0 + 400 * 500u + 500u); StateMachine::evaluate();   // a pass outside IDLE clears the idle clock
-    g_app_data.activity = ACTIVITY_IDLE; StateMachine::force_state(STATE_IDLE);
+    MD().activity = ACTIVITY_IDLE; StateMachine::force_state(STATE_IDLE);
     for (ticks = 0; ticks < 400; ticks++) { HostState::set_millis(T0 + 300000u + ticks * 500u); StateMachine::evaluate(); }
     CHECK(StateMachine::get_state() == STATE_IDLE, "idle clock restarted after leaving IDLE");
 
     // A touch wake: SLEEPING/YAWNING go to IDLE, a pending WiFi failure still wins, awake discards it.
-    arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 0); StateMachine::request_wake(); StateMachine::evaluate();
+    arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 0); wake(); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_IDLE, "touch wake from sleeping");
-    arrange(STATE_YAWNING, ACTIVITY_IDLE, 10, 0); StateMachine::request_wake(); StateMachine::evaluate();
+    arrange(STATE_YAWNING, ACTIVITY_IDLE, 10, 0); wake(); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_IDLE, "touch wake from yawning");
-    arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 0, APP_WIFI_FAILED); StateMachine::request_wake(); StateMachine::evaluate();
+    arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 0, APP_WIFI_FAILED); wake(); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_WIFI_FAILED, "wifi failure beats touch wake");
-    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); StateMachine::request_wake(); StateMachine::evaluate();
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); wake(); StateMachine::evaluate();
     StateMachine::force_state(STATE_SLEEPING); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_SLEEPING, "a wake request made while awake is discarded");
 
     // Deep sleep text after 10 minutes.
     arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 600000); StateMachine::evaluate();
-    CHECK(strcmp(HostState::focus_text, "...") != 0, "no deep sleep text at exactly 10 min");
+    CHECK(strcmp(HostState::focus_text(), "...") != 0, "no deep sleep text at exactly 10 min");
     arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 600001); StateMachine::evaluate();
-    CHECK(HostState::focus_on && strcmp(HostState::focus_text, "...") == 0, "deep sleep text after 10 min");
+    CHECK(HostState::focus_on() && strcmp(HostState::focus_text(), "...") == 0, "deep sleep text after 10 min");
 }
 
 static void test_celebration_and_moods() {
@@ -265,24 +270,24 @@ static void test_celebration_and_moods() {
     CHECK(StateMachine::get_state() == STATE_COOL, "happy after celebration -> cool, got %s", StateMachine::state_name(StateMachine::get_state()));
 
     // Weekly window reset: CELEBRATION once, flag consumed, not on every payload; it beats activity.
-    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); g_app_data.weekly_reset = true; StateMachine::evaluate();
-    CHECK(StateMachine::get_state() == STATE_CELEBRATION && !g_app_data.weekly_reset, "weekly reset celebrates and clears the flag");
-    arrange(STATE_IDLE, ACTIVITY_THINKING, 10, 0); g_app_data.weekly_reset = true; StateMachine::evaluate();
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); MD().weekly_reset = true; StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_CELEBRATION && !MD().weekly_reset, "weekly reset celebrates and clears the flag");
+    arrange(STATE_IDLE, ACTIVITY_THINKING, 10, 0); MD().weekly_reset = true; StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_CELEBRATION, "weekly reset beats activity");
-    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); g_app_data.weekly_reset = true; StateMachine::evaluate();
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); MD().weekly_reset = true; StateMachine::evaluate();
     StateMachine::force_state(STATE_IDLE); HostState::set_millis(T0 + 100); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_IDLE, "no second celebration without a new reset");
-    arrange(STATE_THINKING, ACTIVITY_THINKING, 10, 10); g_app_data.weekly_reset = true; StateMachine::evaluate();
-    CHECK(StateMachine::get_state() == STATE_THINKING && g_app_data.weekly_reset, "reset flag is only consumed in IDLE");
+    arrange(STATE_THINKING, ACTIVITY_THINKING, 10, 10); MD().weekly_reset = true; StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_THINKING && MD().weekly_reset, "reset flag is only consumed in IDLE");
 
     // First message of the day: LOVE once, only with activity.
-    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); g_app_data.first_message_today = true; StateMachine::evaluate();
-    CHECK(StateMachine::get_state() == STATE_IDLE && g_app_data.first_message_today, "first message waits for activity");
-    g_app_data.activity = ACTIVITY_THINKING; StateMachine::evaluate();
-    CHECK(StateMachine::get_state() == STATE_LOVE && !g_app_data.first_message_today, "first message -> LOVE");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); MD().first_message_today = true; StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE && MD().first_message_today, "first message waits for activity");
+    MD().activity = ACTIVITY_THINKING; StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_LOVE && !MD().first_message_today, "first message -> LOVE");
     // Waking up: first activity after YAWNING -> IDLE is LOVE, once.
     arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 0); StateMachine::force_state(STATE_YAWNING);
-    g_app_data.activity = ACTIVITY_THINKING; HostState::set_millis(T0 + YAWN_DURATION_MS + 1); StateMachine::evaluate();
+    MD().activity = ACTIVITY_THINKING; HostState::set_millis(T0 + YAWN_DURATION_MS + 1); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_IDLE, "woke up");
     HostState::set_millis(T0 + YAWN_DURATION_MS + 2); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_LOVE, "welcome back -> LOVE");
@@ -311,25 +316,25 @@ static void test_random_and_unknown_usage() {
     // It must never be the basis of an expression such as COOL ("tokens abundant").
     for (uint32_t r = 0; r < 2400; r++) {
         arrange(STATE_IDLE, ACTIVITY_IDLE, 0, 0);
-        g_app_data.tokens.valid = false; g_app_data.tokens.stale = false;
+        MD().tokens.valid = false; MD().tokens.stale = false;
         HostState::set_random(r); StateMachine::evaluate();
         if (StateMachine::get_state() != STATE_IDLE) { CHECK(false, "unknown usage left IDLE for %s (roll %lu)", StateMachine::state_name(StateMachine::get_state()), (unsigned long)r); break; }
     }
     // A reading of 0% that the Daemon did send (valid) is a real 0%.
-    arrange(STATE_IDLE, ACTIVITY_IDLE, 0, 0); g_app_data.tokens.valid = true; HostState::set_random(0); StateMachine::evaluate();
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 0, 0); MD().tokens.valid = true; HostState::set_random(0); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_COOL, "a known zero percent still rolls COOL");
     // So is an old reading that is reused (stale).
-    arrange(STATE_IDLE, ACTIVITY_IDLE, 0, 0); g_app_data.tokens.valid = false; g_app_data.tokens.stale = true; HostState::set_random(0); StateMachine::evaluate();
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 0, 0); MD().tokens.valid = false; MD().tokens.stale = true; HostState::set_random(0); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_COOL, "a stale zero percent reading is still a reading");
     // Unknown usage must not celebrate a "token reset", nor keep a Threshold mood alive:
     // there is no reading, so the Threshold states fall back to IDLE.
-    arrange(STATE_OVERLOADED, ACTIVITY_IDLE, 0, 0); g_app_data.tokens.valid = false; g_app_data.tokens.stale = false; StateMachine::evaluate();
+    arrange(STATE_OVERLOADED, ACTIVITY_IDLE, 0, 0); MD().tokens.valid = false; MD().tokens.stale = false; StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_IDLE, "unknown usage is not a token reset (got %s)", StateMachine::state_name(StateMachine::get_state()));
     const app_state_t moods[] = { STATE_LOW_TOKENS, STATE_SAD, STATE_ENDING };
     for (unsigned i = 0; i < 3; i++) {
-        arrange(moods[i], ACTIVITY_IDLE, 0, 0); g_app_data.tokens.valid = false; g_app_data.tokens.stale = false; StateMachine::evaluate();
+        arrange(moods[i], ACTIVITY_IDLE, 0, 0); MD().tokens.valid = false; MD().tokens.stale = false; StateMachine::evaluate();
         CHECK(StateMachine::get_state() == STATE_IDLE, "unknown usage ends %s (got %s)", StateMachine::state_name(moods[i]), StateMachine::state_name(StateMachine::get_state()));
-        arrange(moods[i], ACTIVITY_THINKING, 0, 0); g_app_data.tokens.valid = false; g_app_data.tokens.stale = false; StateMachine::evaluate();
+        arrange(moods[i], ACTIVITY_THINKING, 0, 0); MD().tokens.valid = false; MD().tokens.stale = false; StateMachine::evaluate();
         CHECK(StateMachine::get_state() == STATE_THINKING, "activity still wins with unknown usage (%s)", StateMachine::state_name(moods[i]));
     }
 }
@@ -348,19 +353,19 @@ static void test_account_swap() {
     CHECK(StateMachine::get_state() == STATE_THINKING, "swap does not disturb other states");
     // The swap request is consumed by one pass.
     arrange(STATE_ERROR, ACTIVITY_ERROR, 10, 0); StateMachine::on_account_swap(); StateMachine::evaluate();
-    g_app_data.activity = ACTIVITY_IDLE; HostState::set_millis(T0 + 1); StateMachine::evaluate();
+    MD().activity = ACTIVITY_IDLE; HostState::set_millis(T0 + 1); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_IDLE, "problem state forced to re-evaluate stays re-evaluated");
 }
 
 static void test_debug_override() {
     arrange(STATE_SAD, ACTIVITY_THINKING, 85, 5000);
     StateMachine::enter_debug_state(STATE_SAD);
-    CHECK(StateMachine::is_debug_override() && HostState::focus_on && HostState::focus_text[0] == '\0' && HostState::gauge_mode == 0, "debug shows just the mascot");
+    CHECK(StateMachine::is_debug_override() && HostState::focus_on() && HostState::focus_text()[0] == '\0' && HostState::gauge_mode() == 0, "debug shows just the mascot");
     CHECK(!StateMachine::evaluate() && StateMachine::get_state() == STATE_SAD, "debug freezes evaluate");
     StateMachine::enter_debug_state(STATE_COOL);
     CHECK(StateMachine::get_state() == STATE_COOL, "debug forces any state");
     StateMachine::exit_debug_override();
-    CHECK(!StateMachine::is_debug_override() && !HostState::focus_on && HostState::gauge_mode == 6, "leaving debug re-applies the state's chrome");
+    CHECK(!StateMachine::is_debug_override() && !HostState::focus_on() && HostState::gauge_mode() == 6, "leaving debug re-applies the state's chrome");
 }
 
 static void test_enter_actions() {
@@ -379,9 +384,9 @@ static void test_enter_actions() {
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); StateMachine::force_state(STATE_READING);
     CHECK(HostState::anim_last_played == ANIM_READING, "plain state plays its primary animation");
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); StateMachine::force_state(STATE_SLEEPING);
-    CHECK(HostState::brightness == BL_BRIGHTNESS_DIM, "sleeping dims the backlight");
+    CHECK(HostState::brightness() == BL_BRIGHTNESS_DIM, "sleeping dims the backlight");
     StateMachine::force_state(STATE_IDLE);
-    CHECK(HostState::brightness == BL_BRIGHTNESS_FULL, "awake is full brightness");
+    CHECK(HostState::brightness() == BL_BRIGHTNESS_FULL, "awake is full brightness");
 
     // Escalation: one interjection during a long THINKING / COMPILING stay.
     arrange(STATE_THINKING, ACTIVITY_THINKING, 10, STATE_ESCALATION_MS); StateMachine::evaluate();
@@ -420,16 +425,16 @@ static void test_chrome() {
         // Start from a different state so the transition is real, then look at what the shell set.
         arrange(rows[i].s == STATE_COOL ? STATE_IDLE : STATE_COOL, ACTIVITY_IDLE, 10, 0);
         StateMachine::force_state(rows[i].s);
-        CHECK(HostState::focus_on == rows[i].focus && strcmp(HostState::focus_text, rows[i].text) == 0 &&
-              HostState::gauge_mode == rows[i].gauge && HostState::usage_visible == rows[i].usage_visible,
+        CHECK(HostState::focus_on() == rows[i].focus && strcmp(HostState::focus_text(), rows[i].text) == 0 &&
+              HostState::gauge_mode() == rows[i].gauge && HostState::usage_visible() == rows[i].usage_visible,
               "chrome of %s: focus=%d '%s' gauge=%d usage=%d", StateMachine::state_name(rows[i].s),
-              HostState::focus_on, HostState::focus_text, HostState::gauge_mode, HostState::usage_visible);
+              HostState::focus_on(), HostState::focus_text(), HostState::gauge_mode(), HostState::usage_visible());
     }
     // ERROR shows the Daemon's error text when there is one.
-    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); strcpy(g_app_data.last_error, "E42"); StateMachine::force_state(STATE_ERROR);
-    CHECK(HostState::focus_on && strcmp(HostState::focus_text, "E42") == 0, "error code shown");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); strcpy(MD().last_error, "E42"); StateMachine::force_state(STATE_ERROR);
+    CHECK(HostState::focus_on() && strcmp(HostState::focus_text(), "E42") == 0, "error code shown");
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); StateMachine::force_state(STATE_ERROR);
-    CHECK(HostState::focus_on && strcmp(HostState::focus_text, "text") == 0, "generic API error text without a code");
+    CHECK(HostState::focus_on() && strcmp(HostState::focus_text(), "text") == 0, "generic API error text without a code");
 }
 
 // The API client only reports readings (#80); the Celebration trigger and the error-to-Activity
@@ -448,31 +453,31 @@ static void poll(account_t &slot, uint8_t s, uint8_t w, activity_t act, const ch
     slot.err[0] = '\0'; if (err) strncpy(slot.err, err, sizeof(slot.err) - 1);
     StateMachine::on_account_reading(0, true, slot, ps, pw, err != nullptr);
     // Accounts::bind() would copy these to the shared data.
-    g_app_data.activity = slot.activity;
-    strncpy(g_app_data.last_error, slot.err, sizeof(g_app_data.last_error) - 1);
+    MD().activity = slot.activity;
+    strncpy(MD().last_error, slot.err, sizeof(MD().last_error) - 1);
 }
 
 static void test_celebration_once_per_reset() {
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
     account_t slot = reading(10, 60, ACTIVITY_IDLE, nullptr);
     poll(slot, 10, 60, ACTIVITY_IDLE, nullptr);
-    CHECK(!g_app_data.weekly_reset, "an ordinary payload does not celebrate");
+    CHECK(!MD().weekly_reset, "an ordinary payload does not celebrate");
     poll(slot, 10, 5, ACTIVITY_IDLE, nullptr);                     // Weekly window reset
-    CHECK(g_app_data.weekly_reset, "reset flagged");
+    CHECK(MD().weekly_reset, "reset flagged");
     StateMachine::evaluate();
-    CHECK(StateMachine::get_state() == STATE_CELEBRATION && !g_app_data.weekly_reset, "celebrates and consumes the flag");
+    CHECK(StateMachine::get_state() == STATE_CELEBRATION && !MD().weekly_reset, "celebrates and consumes the flag");
     HostState::set_millis(T0 + 5001); StateMachine::evaluate();   // CELEBRATION -> HAPPY
     // The next payloads still read a low Weekly: no second Celebration.
     for (int i = 0; i < 3; i++) {
         poll(slot, 10, 5, ACTIVITY_IDLE, nullptr);
-        CHECK(!g_app_data.weekly_reset, "later payloads do not celebrate again");
+        CHECK(!MD().weekly_reset, "later payloads do not celebrate again");
     }
     // The hidden account resetting does not celebrate.
     account_t other = reading(80, 80, ACTIVITY_IDLE, nullptr);
     StateMachine::on_account_reading(1, false, other, 80, 80, false);
     other.session_pct = 0;
     StateMachine::on_account_reading(1, false, other, 80, 80, false);
-    CHECK(!g_app_data.weekly_reset, "hidden account never celebrates");
+    CHECK(!MD().weekly_reset, "hidden account never celebrates");
 }
 
 static void test_error_to_activity_and_focus() {
@@ -488,9 +493,9 @@ static void test_error_to_activity_and_focus() {
         poll(slot, 10, 10, ACTIVITY_IDLE, rows[i].err);
         CHECK(slot.activity == rows[i].act, "%s -> activity %d", rows[i].err, (int)slot.activity);
         StateMachine::evaluate();
-        CHECK(StateMachine::get_state() == rows[i].state && HostState::focus_on &&
-              strcmp(HostState::focus_text, rows[i].focus) == 0,
-              "%s -> %s focus '%s'", rows[i].err, StateMachine::state_name(StateMachine::get_state()), HostState::focus_text);
+        CHECK(StateMachine::get_state() == rows[i].state && HostState::focus_on() &&
+              strcmp(HostState::focus_text(), rows[i].focus) == 0,
+              "%s -> %s focus '%s'", rows[i].err, StateMachine::state_name(StateMachine::get_state()), HostState::focus_text());
     }
     // Account 2 without an error code, logged out (not stale): Login required.
     account_t a2 = reading(0, 0, ACTIVITY_IDLE, nullptr, false, false);
@@ -506,14 +511,14 @@ static void test_error_to_activity_and_focus() {
 
     // The link to the Daemon failing is an error Activity with the message.
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
-    g_app_data.tokens.valid = true;
+    MD().tokens.valid = true;
     StateMachine::on_link_failure("PC offline", true);
-    CHECK(g_app_data.activity == ACTIVITY_ERROR && !g_app_data.tokens.valid && strcmp(g_app_data.last_error, "PC offline") == 0, "link failure");
+    CHECK(MD().activity == ACTIVITY_ERROR && !MD().tokens.valid && strcmp(MD().last_error, "PC offline") == 0, "link failure");
     StateMachine::evaluate();
-    CHECK(StateMachine::get_state() == STATE_ERROR && strcmp(HostState::focus_text, "PC offline") == 0, "link failure focus");
+    CHECK(StateMachine::get_state() == STATE_ERROR && strcmp(HostState::focus_text(), "PC offline") == 0, "link failure focus");
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
     StateMachine::on_link_failure(nullptr, false);
-    CHECK(g_app_data.activity == ACTIVITY_ERROR && g_app_data.tokens.valid, "no message: only the activity");
+    CHECK(MD().activity == ACTIVITY_ERROR && MD().tokens.valid, "no message: only the activity");
 }
 
 // ---- Events (#81): scenarios are lists of events posted from "other tasks" and applied by tick ----
@@ -542,10 +547,10 @@ static void test_post_is_applied_only_by_tick() {
     StateMachine::post(event_status(payload(85, 10)));
     StateMachine::post(event_swipe(SWIPE_LEFT));
     StateMachine::post(event_debug_state(STATE_COOL));
-    CHECK(g_app_data.tokens.session_pct == 10 && StateMachine::get_state() == STATE_IDLE && !StateMachine::is_debug_override(),
+    CHECK(MD().tokens.session_pct == 10 && StateMachine::get_state() == STATE_IDLE && !StateMachine::is_debug_override(),
           "post changes no state, no shared data");
     tick_at(0);
-    CHECK(g_app_data.tokens.session_pct == 85, "tick applies the payload");
+    CHECK(MD().tokens.session_pct == 85, "tick applies the payload");
     CHECK(HostState::inbox_lock_depth() == 0 && HostState::inbox_lock_max_depth() == 1, "inbox lock taken and released in pairs");
 }
 
@@ -553,7 +558,7 @@ static void test_status_event_drives_the_machine() {
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
     StateMachine::post(event_status(payload(85, 10)));
     tick_at(500);
-    CHECK(StateMachine::get_state() == STATE_SAD && g_app_data.tokens.valid && g_app_data.last_api_update_ms == g_t,
+    CHECK(StateMachine::get_state() == STATE_SAD && MD().tokens.valid && MD().last_api_update_ms == g_t,
           "85%% -> SAD, bound and stamped (state %s)", StateMachine::state_name(StateMachine::get_state()));
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
     StateMachine::post(event_status(payload(10, 10, ACTIVITY_THINKING)));
@@ -565,7 +570,7 @@ static void test_status_event_drives_the_machine() {
     StateMachine::post(event_status(payload(97, 10)));
     StateMachine::post(event_status(payload(10, 10)));
     tick_at(500);
-    CHECK(g_app_data.tokens.session_pct == 10 && StateMachine::get_state() == STATE_IDLE, "coalesced payloads: the newest wins");
+    CHECK(MD().tokens.session_pct == 10 && StateMachine::get_state() == STATE_IDLE, "coalesced payloads: the newest wins");
 }
 
 static void test_unknown_fields_keep_their_value() {
@@ -576,7 +581,7 @@ static void test_unknown_fields_keep_their_value() {
     empty.account[0].has_ok = true; empty.account[0].ok = true;     // no readings at all
     StateMachine::post(event_status(empty));
     tick_at(1000);
-    CHECK(g_app_data.tokens.session_pct == 40 && g_app_data.tokens.weekly_pct == 25, "absent fields keep their last value");
+    CHECK(MD().tokens.session_pct == 40 && MD().tokens.weekly_pct == 25, "absent fields keep their last value");
 }
 
 static void test_swipe_changes_displayed_account() {
@@ -585,15 +590,15 @@ static void test_swipe_changes_displayed_account() {
     StateMachine::post(event_status(payload2(payload(10, 10), 85, ACTIVITY_THINKING)));
     tick_at(500);
     // The Displayed account decides the Mascot; the other one only shows in the header (ADR 0003).
-    CHECK(Accounts::displayed() == 0 && g_app_data.tokens.session_pct == 10 && StateMachine::get_state() == STATE_IDLE,
+    CHECK(Accounts::displayed() == 0 && MD().tokens.session_pct == 10 && StateMachine::get_state() == STATE_IDLE,
           "account 1 displayed: its usage and Activity");
     StateMachine::post(event_swipe(SWIPE_LEFT));
     tick_at(1000);
-    CHECK(Accounts::displayed() == 1 && g_app_data.tokens.session_pct == 85, "a swipe switches the Displayed account");
+    CHECK(Accounts::displayed() == 1 && MD().tokens.session_pct == 85, "a swipe switches the Displayed account");
     CHECK(StateMachine::get_state() == STATE_THINKING, "and the Mascot follows it (%s)", StateMachine::state_name(StateMachine::get_state()));
     StateMachine::post(event_swipe(SWIPE_RIGHT));
     tick_at(1500);
-    CHECK(Accounts::displayed() == 0 && g_app_data.tokens.session_pct == 10, "swiping back shows account 1");
+    CHECK(Accounts::displayed() == 0 && MD().tokens.session_pct == 10, "swiping back shows account 1");
     // One Account: nothing to switch to.
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
     StateMachine::post(event_status(payload(10, 10)));
@@ -610,7 +615,7 @@ static void test_swipe_clears_problem_screen_of_the_other_account() {
     CHECK(StateMachine::get_state() == STATE_LOGIN_REQUIRED, "account 1 logged out -> Login required");
     StateMachine::post(event_swipe(SWIPE_LEFT));
     tick_at(1000);
-    CHECK(StateMachine::get_state() == STATE_IDLE && g_app_data.tokens.session_pct == 20, "swiping off a per-account problem screen re-evaluates at once");
+    CHECK(StateMachine::get_state() == STATE_IDLE && MD().tokens.session_pct == 20, "swiping off a per-account problem screen re-evaluates at once");
 }
 
 static void test_swipe_never_dropped_while_payloads_arrive() {
@@ -637,11 +642,11 @@ static void test_debug_override_is_an_event() {
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
     StateMachine::post(event_debug_state(STATE_SAD));
     tick_at(500);
-    CHECK(StateMachine::is_debug_override() && StateMachine::get_state() == STATE_SAD && HostState::focus_on && HostState::focus_text[0] == '\0',
+    CHECK(StateMachine::is_debug_override() && StateMachine::get_state() == STATE_SAD && HostState::focus_on() && HostState::focus_text()[0] == '\0',
           "the override applies on tick: just the mascot");
     StateMachine::post(event_status(payload(10, 10, ACTIVITY_THINKING)));
     tick_at(1000);
-    CHECK(StateMachine::get_state() == STATE_SAD && g_app_data.activity == ACTIVITY_THINKING, "payloads still apply while the machine is frozen");
+    CHECK(StateMachine::get_state() == STATE_SAD && MD().activity == ACTIVITY_THINKING, "payloads still apply while the machine is frozen");
     StateMachine::post(event_debug_auto());
     tick_at(1500);
     CHECK(!StateMachine::is_debug_override(), "auto hands control back");
@@ -649,7 +654,7 @@ static void test_debug_override_is_an_event() {
     arrange(STATE_SAD, ACTIVITY_IDLE, 90, 0);
     StateMachine::post(event_debug_state(STATE_SAD));
     tick_at(500);
-    CHECK(StateMachine::is_debug_override() && HostState::focus_on, "forcing the current state engages debug");
+    CHECK(StateMachine::is_debug_override() && HostState::focus_on(), "forcing the current state engages debug");
 }
 
 static void test_celebration_from_events() {
@@ -672,10 +677,166 @@ static void test_error_code_from_events() {
     arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
     StateMachine::post(event_status(payload(10, 10, ACTIVITY_IDLE, "rate_limit")));
     tick_at(500);
-    CHECK(StateMachine::get_state() == STATE_RATE_LIMITED && strcmp(HostState::focus_text, "text") == 0, "rate_limit code -> Rate limited");
+    CHECK(StateMachine::get_state() == STATE_RATE_LIMITED && strcmp(HostState::focus_text(), "text") == 0, "rate_limit code -> Rate limited");
+}
+
+// ---------------------------------------------------------------- #82: events, snapshot, Notification line
+
+// The events other tasks used to write directly are events now: WiFi status, wake, link failure.
+static void test_cross_task_writes_are_events() {
+    arrange(STATE_CONNECTING_WIFI, ACTIVITY_IDLE, 0, 0, APP_WIFI_CONNECTING);
+    StateMachine::post(event_wifi(APP_WIFI_CONNECTED));
+    CHECK(MD().wifi_status == APP_WIFI_CONNECTING, "posting the WiFi status writes nothing");
+    tick_at(0);
+    CHECK(StateMachine::get_state() == STATE_IDLE && HostState::snapshot().wifi == 2, "the WiFi event moves the machine and the icon");
+    StateMachine::post(event_wifi(APP_WIFI_FAILED));
+    tick_at(500);
+    CHECK(HostState::snapshot().wifi == 0, "failed WiFi: icon off");
+    StateMachine::post(event_wifi(APP_WIFI_NEEDS_SETUP));
+    tick_at(1000);
+    CHECK(HostState::snapshot().wifi == 1, "setup: the connecting icon");
+
+    arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_wake());
+    tick_at(0);
+    CHECK(StateMachine::get_state() == STATE_YAWNING || StateMachine::get_state() == STATE_IDLE, "the wake event wakes the device");
+
+    // A failed poll: error Activity, usage no longer valid, the Accounts' link down.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload(10, 10)));
+    tick_at(0);
+    StateMachine::post(event_link_failure(S_DAEMON_OFFLINE, true));
+    CHECK(MD().activity != ACTIVITY_ERROR, "posting the failure writes nothing");
+    tick_at(500);
+    CHECK(MD().activity == ACTIVITY_ERROR && !MD().tokens.valid && !Accounts::link_ok(), "the failure event is applied by the logic task");
+    CHECK(StateMachine::get_state() == STATE_ERROR && StateMachine::activity() == ACTIVITY_ERROR, "the machine shows the error");
+    // Only the link down (WiFi off): no error Activity.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload(10, 10)));
+    tick_at(0);
+    StateMachine::post(event_link_failure(-1, false, false));
+    tick_at(500);
+    CHECK(MD().activity == ACTIVITY_IDLE && !Accounts::link_ok(), "link down without an error Activity");
+}
+
+static status_payload_t stale_payload(uint8_t s) {
+    status_payload_t p = payload(s, 10);
+    p.account[0].has_st = true; p.account[0].st = true;
+    return p;
+}
+
+// Colliding messages resolve by priority through the whole machine, and the published line never
+// flickers between writers.
+static void test_notification_line_priority_and_no_flicker() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(stale_payload(10)));
+    tick_at(0);
+    CHECK(strcmp(HostState::notification(), "text") == 0, "stale data: the notice shows");   // the i18n stub returns "text"
+    // Narration (the messenger) and Detail ask for the line underneath it.
+    StateMachine::line().set(NOTIF_NARRATION, "Idle line", g_t);
+    StateMachine::line().set(NOTIF_DETAIL, "Reading main.py", g_t);
+    tick_at(500);
+    CHECK(strcmp(HostState::notification(), "text") == 0, "the notice beats Detail and narration");
+    // A link message from another task beats the notice.
+    StateMachine::post(event_notify_text(NOTIF_LINK, "PC not found"));
+    tick_at(1000);
+    CHECK(strcmp(HostState::notification(), "PC not found") == 0, "the link message beats the notice");
+    // The Daemon answers: the link message ends, the notice is back.
+    StateMachine::post(event_status(stale_payload(10)));
+    tick_at(1500);
+    CHECK(strcmp(HostState::notification(), "text") == 0, "a payload ends the link message");
+    // Fresh data (stale cleared): no notice, Detail shows over narration.
+    status_payload_t fresh = payload(10, 10);
+    fresh.account[0].has_st = true; fresh.account[0].st = false;
+    StateMachine::post(event_status(fresh));
+    tick_at(2000);
+    CHECK(strcmp(HostState::notification(), "Reading main.py") == 0, "no notice: Detail beats narration");
+    StateMachine::line().clear(NOTIF_DETAIL);
+    tick_at(2500);
+    CHECK(strcmp(HostState::notification(), "Idle line") == 0, "then narration");
+
+    // No flicker: every payload re-publishes the notice and the messenger rotates narration underneath;
+    // the published line changes only when the winner does.
+    StateMachine::post(event_status(stale_payload(10)));
+    tick_at(3000);
+    const uint32_t before = StateMachine::line().changes();
+    char seen[40] = ""; int visible_changes = 0;
+    for (int i = 0; i < 30; i++) {
+        StateMachine::line().set(NOTIF_NARRATION, (i & 1) ? "Idle A" : "Idle B", g_t);
+        StateMachine::post(event_status(stale_payload((uint8_t)(10 + i % 2))));
+        tick_at(3500 + (uint32_t)i * 500);
+        if (strcmp(seen, HostState::notification()) != 0) { strcpy(seen, HostState::notification()); visible_changes++; }
+    }
+    CHECK(StateMachine::line().changes() == before, "the line did not change once under 30 colliding writes (%u)", (unsigned)(StateMachine::line().changes() - before));
+    CHECK(visible_changes == 1 && strcmp(seen, "text") == 0, "the screen saw one message (%d changes)", visible_changes);
+}
+
+// A timed message ends by itself.
+static void test_timed_notification_ends() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_notify_text(NOTIF_LINK, "Searching PC...", 2000));
+    tick_at(0);
+    CHECK(strcmp(HostState::notification(), "Searching PC...") == 0, "timed message shows");
+    tick_at(1999);
+    CHECK(strcmp(HostState::notification(), "Searching PC...") == 0, "still shown");
+    tick_at(2000);
+    CHECK(strcmp(HostState::notification(), "") == 0, "gone after its duration");
+}
+
+// The snapshot is one consistent picture of the machine, and only changes when something did.
+static void test_snapshot_consistency() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    display_view_t a, b;
+    const uint32_t s0 = StateMachine::read_snapshot(a);
+    tick_at(0);
+    tick_at(500);
+    const uint32_t s1 = StateMachine::read_snapshot(b);
+    CHECK(s1 == s0 || memcmp(&a, &b, sizeof(a)) != 0, "the sequence moves only with a change");
+
+    StateMachine::post(event_status(payload(42, 17)));
+    tick_at(1000);
+    display_view_t v; const uint32_t s2 = StateMachine::read_snapshot(v);
+    CHECK(s2 != s1, "a payload publishes a new snapshot");
+    CHECK(v.has_reading && v.session.used_pct == 42 && v.weekly.used_pct == 17 && v.session.level == USAGE_OK &&
+          v.session.known && !v.stale, "the snapshot carries the payload");
+    CHECK(v.focus == HostState::focus_on() && v.gauge_mode == HostState::gauge_mode(), "chrome comes from the same snapshot");
+    // Nothing changed: the same sequence (the display task can skip the frame).
+    tick_at(1500); tick_at(2000);
+    display_view_t w; const uint32_t s3 = StateMachine::read_snapshot(w);
+    CHECK(s3 == s2 && memcmp(&v, &w, sizeof(v)) == 0, "an idle tick leaves the snapshot alone");
+
+    // Thresholds are applied to the same readings (defaults 50 / 80).
+    StateMachine::post(event_status(payload(85, 55)));
+    tick_at(2500);
+    StateMachine::read_snapshot(v);
+    CHECK(v.session.level == USAGE_LOW && v.weekly.level == USAGE_WARN, "levels come from the thresholds");
+
+    // Every state change publishes its chrome in one step: focus text, gauge mode, brightness together.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::force_state(STATE_SLEEPING);
+    StateMachine::read_snapshot(v);
+    CHECK(v.focus && strcmp(v.focus_text, "Zzz...") == 0 && v.gauge_mode == 5 && v.brightness == BL_BRIGHTNESS_DIM,
+          "SLEEPING: Zzz, gauge off, dim - in one snapshot");
+    // Two Accounts: the Header strip comes from the snapshot, not from Accounts.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload2(payload(10, 10), 96, ACTIVITY_THINKING)));
+    tick_at(0);
+    StateMachine::read_snapshot(v);
+    CHECK(v.header.account_count == 2 && v.header.displayed == 0 && v.header.hidden_attention, "header strip in the snapshot");
+    StateMachine::post(event_swipe(SWIPE_LEFT));
+    tick_at(500);
+    StateMachine::read_snapshot(v);
+    CHECK(v.header.displayed == 1 && v.session.used_pct == 96, "a swipe publishes the other Account's usage with its header");
+    printf("sizeof: display_view_t=%u event_t=%u Inbox=%u NotificationLine=%u machine_data_t=%u\n",
+           (unsigned)sizeof(display_view_t), (unsigned)sizeof(event_t), (unsigned)sizeof(Inbox),
+           (unsigned)sizeof(NotificationLine), (unsigned)sizeof(machine_data_t));
 }
 
 int main() {
+    test_cross_task_writes_are_events();
+    test_notification_line_priority_and_no_flicker();
+    test_timed_notification_ends();
+    test_snapshot_consistency();
     test_celebration_once_per_reset();
     test_error_to_activity_and_focus();
     test_boot_and_wifi();
