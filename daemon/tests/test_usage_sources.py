@@ -181,7 +181,7 @@ def test_poller_default_sources_fall_back_and_publish_same_shape(monkeypatch):
     patch_get(monkeypatch, Resp(404))
     p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(last_prompt_at=time.time() - 30),
                              token_fn=lambda: "t")
-    p.usage_sources.message_cls = Msg
+    p.usage_source.message_cls = Msg
     assert p.fetch() is True
     body = server.app.test_client().get("/api/status").get_json()
     assert (body["s"], body["w"], body["sr"], body["wr"], body["src"], body["hs"]) == (5, 6, 7, 8, "msg", "deg")
@@ -316,7 +316,7 @@ def test_forced_403_end_to_end_keeps_readings_flowing(monkeypatch):
     status_payload.default.configure_accounts(["A"])
     patch_get(monkeypatch, Resp(403))
     p = _poller()
-    p.usage_sources.message_cls = Msg
+    p.usage_source.message_cls = Msg
     p.fetch()
     body = _status()
     assert body["s"] == 5 and body["hs"] == "deg" and body["src"] == "msg"
@@ -335,7 +335,7 @@ def test_poller_no_token_is_down():
     p = _poller(1, token=None)
     p.fetch()
     assert _status()["a2"]["hs"] == "down"
-    assert p.usage_sources.health.last_failure_class == "token_expired"
+    assert p.usage_source.health.last_failure_class == "token_expired"
 
 
 def test_single_soft_failure_does_not_fall_back_yet():
@@ -367,3 +367,30 @@ def test_message_mode_skipped_probe_is_flagged_and_not_a_health_failure():
     sel.message_gate = lambda: True
     sel.make("t").fetch_usage()
     assert sel.probe_skipped is False
+
+
+# --- fetch outcomes (#72) --------------------------------------------------
+
+def test_fetch_returns_ok_outcome_and_updates_health():
+    out = selector().fetch("t")
+    assert (out.kind, out.source, out.reading["s"]) == ("ok", "oauth", 1)
+    assert selector().health.state is None
+
+
+def test_fetch_maps_each_failure_to_one_outcome():
+    Primary.result, Primary.failure, Primary.failure_class = None, "hard", "schema_changed"
+    sel = selector("oauth")
+    out = sel.fetch("t")
+    assert (out.kind, out.failure_class) == ("unreachable", "schema_changed")
+    assert sel.health.last_failure_class == "schema_changed"
+    Primary.result, Primary.failure = {"error": "token_expired"}, None
+    assert sel.fetch("t").kind == "expired"
+    Primary.result = {"error": "rate_limit", "wait": 90}
+    out = sel.fetch("t")
+    assert (out.kind, out.wait) == ("rate_limited", 90)
+
+
+def test_fetch_message_mode_gate_closed_is_skipped_outcome():
+    sel = selector("message")
+    sel.message_gate = lambda: False
+    assert sel.fetch("t").kind == "skipped" and sel.health.state is None
