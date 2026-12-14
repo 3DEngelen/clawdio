@@ -103,8 +103,10 @@ def set_language(code):
 
 # "language" is the GUI's own language. The Device language is separate and
 # unset by default ("use the Device's own setting": the Setup portal's choice
-# survives). An install that stored a "language" before this setting existed
-# keeps sending it, until the user picks something else.
+# survives). An install that stored a "pt" or "nl" before this setting existed
+# keeps sending it, until the user picks something else. A stored "en" does not:
+# English is what the old Daemon sent whatever the user chose, so it can't be
+# told from "never chose" and would keep overwriting the Setup portal's language.
 _DEVICE_LANGUAGE_KEY = "device_language"
 DEVICE_OWN_LANGUAGE = "device"  # stored value for "use the Device's own setting"
 
@@ -115,11 +117,12 @@ def get_device_language():
     stored = store.value(_DEVICE_LANGUAGE_KEY, None)
     if stored is None:
         # First read since this setting exists: an install that stored a
-        # "language" keeps sending it, any other starts on the Device's own.
-        # Frozen now so a later GUI language change can't leak into it.
+        # non-English "language" keeps sending it, any other starts on the
+        # Device's own. Frozen now so a later GUI language change can't leak in.
         stored = store.value("language", None)
-        store.setValue(_DEVICE_LANGUAGE_KEY,
-                       stored if stored in SUPPORTED_LANGUAGES else DEVICE_OWN_LANGUAGE)
+        if stored not in SUPPORTED_LANGUAGES or stored == DEFAULT_LANGUAGE:
+            stored = DEVICE_OWN_LANGUAGE
+        store.setValue(_DEVICE_LANGUAGE_KEY, stored)
     return stored if stored in SUPPORTED_LANGUAGES else None
 
 
