@@ -142,13 +142,10 @@ class AccountPoller:
             logging.warning(f"{self._tag}API Rate limited. Backing off for {delay}s")
             self.payload.record_reading(self.slot, **self._values(reading or {}))
             self.payload.record_failure(self.slot, status_payload.RATE_LIMIT)
-            if not reading or "s" not in reading:
-                self._record_estimate()
         elif kind == fetch_outcome.EXPIRED:
             # A 401 costs nothing, so wait only briefly for a re-login.
             self.policy.hold(now, outcome.wait if outcome.wait > 0 else 60)
             self.payload.record_failure(self.slot, status_payload.TOKEN_EXPIRED)
-            self._record_estimate()
         else:  # UNREACHABLE or SKIPPED: nothing was read
             if kind == fetch_outcome.SKIPPED:
                 # The window-safety gate skipped the billed probe: nothing failed,
@@ -164,6 +161,17 @@ class AccountPoller:
                 self.payload.record_stale(self.slot)
             else:
                 self.payload.record_failure(self.slot, status_payload.API_ERROR)
+        if self._wants_estimate(outcome):
+            self._record_estimate()
+
+    @staticmethod
+    def _wants_estimate(outcome):
+        """The one rule for the Local estimate fallback: login is required, or a
+        rate limit came back without a session value."""
+        if outcome.kind == fetch_outcome.EXPIRED:
+            return True
+        return (outcome.kind == fetch_outcome.RATE_LIMITED
+                and not (outcome.reading and "s" in outcome.reading))
 
     @staticmethod
     def _values(reading):

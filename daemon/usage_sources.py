@@ -211,9 +211,7 @@ class UsageSourceSelector:
         # Hard ones (403, 404, schema change) fall back at once.
         self.soft_fallback_after = 3
         self._soft_failures = 0
-        # True when the last fetch got nothing only because the window-safety
-        # gate skipped the message probe: nothing actually failed.
-        self.probe_skipped = False
+        self.probe_failure_class = None  # why the last message probe returned nothing
         # Returns True when a billed message probe cannot start a 5h window.
         self.message_gate = lambda: True
 
@@ -222,7 +220,9 @@ class UsageSourceSelector:
         if not self.message_gate():
             logging.info("Skipping message probe: it could start a 5h window.")
             return None, 60, False
-        data, wait = self.message_cls(token).fetch_usage()
+        probe = self.message_cls(token)
+        data, wait = probe.fetch_usage()
+        self.probe_failure_class = getattr(probe, "last_failure_class", None)
         return data, wait, True
 
     def make(self, token):
@@ -263,13 +263,11 @@ class _Source:
     def run(self):
         """(data, wait, outcome): the legacy pair plus the FetchOutcome built from it."""
         sel = self.sel
-        sel.probe_skipped = False
         if sel.mode == "message":
             data, wait, ran = sel.fetch_message(self.token)
             if ran:
-                sel._record("msg", data, None)
-                return data, wait, _outcome("msg", data, wait, None)
-            sel.probe_skipped = True
+                sel._record("msg", data, sel.probe_failure_class)
+                return data, wait, _outcome("msg", data, wait, sel.probe_failure_class)
             return data, wait, FetchOutcome.skipped("message probe could start a 5h window", wait)
         primary = sel.primary_cls(self.token)
         data, wait = primary.fetch_usage()
@@ -286,5 +284,6 @@ class _Source:
             return data, wait, _outcome("oauth", data, wait, primary_class)
         logging.info("Falling back to message-header usage source.")
         data, wait, ran = sel.fetch_message(self.token)
-        sel._record("msg", data, None if ran else primary_class, primary_class=primary_class)
-        return data, wait, _outcome("msg", data, wait, None if ran else primary_class)
+        fail_class = sel.probe_failure_class if ran else primary_class
+        sel._record("msg", data, fail_class, primary_class=primary_class)
+        return data, wait, _outcome("msg", data, wait, fail_class)
