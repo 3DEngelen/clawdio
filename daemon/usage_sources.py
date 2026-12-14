@@ -1,8 +1,9 @@
 """Usage sources for one account: the sessionless OAuth usage endpoint first,
 the 1-token message-header probe (collector.ClaudeCollector) as fallback.
 
-Every source exposes `fetch_usage() -> (data_dict | None, retry_seconds)`, the
-shape AccountPoller already consumes. The OAuth token is never refreshed here.
+The selector is the Usage source the poller sees: `fetch(token)` returns one
+FetchOutcome and Source health is updated here, never by the poller. The OAuth
+token is never refreshed here.
 """
 import json
 import logging
@@ -12,7 +13,8 @@ from datetime import datetime, timezone
 
 import requests
 
-from collector import CONNECTION_ERROR_WAIT, USER_AGENT, ClaudeCollector, clamp
+from collector import CONNECTION_ERROR_WAIT, USER_AGENT, ClaudeCollector, ConnectionWait, clamp
+from fetch_outcome import FetchOutcome
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 SAMPLE_LIMIT = 300           # max chars of the structure sample logged on schema change
@@ -179,6 +181,21 @@ def _error_class(data):
     return {"token_expired": "token_expired", "rate_limit": "rate_limited"}.get(err)
 
 
+def _outcome(source, data, wait, failure_class):
+    """The FetchOutcome for one source's raw (data, wait) result. `failure_class`
+    is what to report when nothing usable came back."""
+    err = (data or {}).get("error")
+    if err == "token_expired":
+        return FetchOutcome.expired(wait)
+    if err == "rate_limit":
+        reading = {k: data[k] for k in ("s", "w", "sr", "wr") if k in data}
+        return FetchOutcome.rate_limited(max(wait or 0, data.get("wait") or 0), reading)
+    if data is None:
+        return FetchOutcome.unreachable(failure_class or "network", wait,
+                                        offline=isinstance(wait, ConnectionWait))
+    return FetchOutcome.ok(data, source)
+
+
 class UsageSourceSelector:
     """Per-account source state. `make(token)` is a collector factory."""
 
@@ -211,6 +228,14 @@ class UsageSourceSelector:
     def make(self, token):
         return _Source(self, token)
 
+    def fetch(self, token):
+        """One fetch through the selected mode: a FetchOutcome, health updated."""
+        return _Source(self, token).run()[2]
+
+    def record_expired(self):
+        """No token at all: Login required, recorded through the same door."""
+        self.health.failure("token_expired", down=True)
+
     # --- health bookkeeping ----------------------------------------------
     def _record(self, source, data, failure_class, primary_class=None):
         """Outcome of one fetch. `primary_class` is set when the primary failed
@@ -232,15 +257,20 @@ class _Source:
         self.sel, self.token = sel, token
 
     def fetch_usage(self):
+        data, wait, _ = self.run()
+        return data, wait
+
+    def run(self):
+        """(data, wait, outcome): the legacy pair plus the FetchOutcome built from it."""
         sel = self.sel
         sel.probe_skipped = False
         if sel.mode == "message":
             data, wait, ran = sel.fetch_message(self.token)
             if ran:
                 sel._record("msg", data, None)
-            else:
-                sel.probe_skipped = True
-            return data, wait
+                return data, wait, _outcome("msg", data, wait, None)
+            sel.probe_skipped = True
+            return data, wait, FetchOutcome.skipped("message probe could start a 5h window", wait)
         primary = sel.primary_cls(self.token)
         data, wait = primary.fetch_usage()
         failure = getattr(primary, "last_failure", None)
@@ -253,8 +283,8 @@ class _Source:
         retry_primary = failure == "soft" and sel._soft_failures < sel.soft_fallback_after
         if data is not None or failure is None or sel.mode == "oauth" or retry_primary:
             sel._record("oauth", data, primary_class)
-            return data, wait
+            return data, wait, _outcome("oauth", data, wait, primary_class)
         logging.info("Falling back to message-header usage source.")
         data, wait, ran = sel.fetch_message(self.token)
         sel._record("msg", data, None if ran else primary_class, primary_class=primary_class)
-        return data, wait
+        return data, wait, _outcome("msg", data, wait, None if ran else primary_class)

@@ -4,12 +4,8 @@ import status_payload
 from accounts import Account
 
 
-class FakeCollector:
-    def __init__(self, result):
-        self.result = result
-
-    def fetch_usage(self):
-        return self.result
+from fake_usage_source import FakeUsageSource
+from fetch_outcome import FetchOutcome as O
 
 
 class FakeWatcher:
@@ -27,20 +23,24 @@ def status():
     return status_payload.default.snapshot()
 
 
-def poller(index, token, result, watcher=None):
+def poller(index, token, outcome, watcher=None):
     return daemon.AccountPoller(
         Account(label="x"), index, poll_interval=300, watcher=watcher or FakeWatcher(),
-        token_fn=lambda: token,
-        collector_factory=lambda t: FakeCollector(result),
+        token_fn=lambda: token, usage_source=FakeUsageSource([outcome]),
     )
 
 
-GOOD = ({"s": 42, "w": 7, "sr": 100, "wr": 5000}, 0)
+def ok(s, w, sr, wr, source="oauth"):
+    return O.ok({"s": s, "w": w, "sr": sr, "wr": wr}, source)
+
+
+GOOD = ok(42, 7, 100, 5000)
+FAIL = O.unreachable("network", 60)
 
 
 def test_account_two_success_lands_in_a2_only():
     status_payload.default.configure_accounts(["A", "B"])
-    poller(1, "t", ({"s": 11, "w": 22, "sr": 3, "wr": 4}, 0)).fetch()
+    poller(1, "t", ok(11, 22, 3, 4)).fetch()
     body = status()
     assert body["a2"]["s"] == 11 and body["a2"]["w"] == 22 and body["a2"]["ok"] is True
     assert body.get("s") is None
@@ -50,7 +50,7 @@ def test_account_one_still_publishes_flat_fields():
     status_payload.default.configure_accounts(["A", "B"])
     poller(0, "t", GOOD).fetch()
     body = status()
-    assert body["s"] == 42 and body["ok"] is True and body["src"] == "api"
+    assert body["s"] == 42 and body["ok"] is True and body["src"] == "oauth"
     assert body["a2"]["ok"] is False
 
 
@@ -67,7 +67,7 @@ def test_account_two_api_error_goes_stale_after_a_good_fetch():
     status_payload.default.configure_accounts(["A", "B"])
     p = poller(1, "t", GOOD)
     p.fetch()
-    p.collector_factory = lambda t: FakeCollector((None, 60))
+    p.usage_source.script = [FAIL]
     p.fetch()
     a2 = status()["a2"]
     assert a2["st"] is True and a2["ok"] is True and a2["s"] == 42
@@ -87,7 +87,7 @@ def test_activity_goes_to_the_right_account():
 
 def test_token_expired_sets_not_ok_for_that_account():
     status_payload.default.configure_accounts(["A", "B"])
-    poller(1, "t", ({"error": "token_expired"}, 0)).fetch()
+    poller(1, "t", O.expired()).fetch()
     assert status()["a2"]["ok"] is False
 
 
@@ -99,26 +99,16 @@ class Clock:
         return self.t
 
 
-def clocked(results, watcher=None, clock=None, factory=None):
-    """Poller whose collector returns each of `results` in turn (last repeats)."""
+def clocked(outcomes, watcher=None, clock=None):
+    """Poller whose Usage source replays each of `outcomes` in turn (last repeats)."""
     clock = clock or Clock()
-    seq = list(results)
-    calls = []
-
-    def collector_factory(t):
-        class C:
-            def fetch_usage(self_inner):
-                calls.append(clock.t)
-                return seq.pop(0) if len(seq) > 1 else seq[0]
-        return C()
-
+    source = FakeUsageSource(outcomes, clock)
     p = daemon.AccountPoller(
         Account(label="x"), 0, poll_interval=300, watcher=watcher or FakeWatcher(),
-        token_fn=lambda: "t", collector_factory=factory or collector_factory, clock=clock)
-    return p, clock, calls
+        token_fn=lambda: "t", usage_source=source, clock=clock)
+    return p, clock, source
 
 
-FAIL = (None, 60)
 
 
 def test_failures_follow_ladder_and_fetch_cannot_bypass_it():
@@ -131,12 +121,12 @@ def test_failures_follow_ladder_and_fetch_cannot_bypass_it():
         assert p.fetch() is False  # manual refresh inside backoff: no request
         clock.t = p.policy.backoff_until
     assert delays == [600, 1200, 1800, 1800]
-    assert len(calls) == 4
+    assert calls.calls == 4
 
 
 def test_retry_after_above_300_is_honoured():
     status_payload.default.configure_accounts(["A"])
-    p, clock, calls = clocked([({"error": "rate_limit", "wait": 900, "s": 100}, 900)])
+    p, clock, calls = clocked([O.rate_limited(900, {"s": 100})])
     p.fetch()
     assert not p.due(clock.t + 899)
     assert p.due(clock.t + 901)
@@ -154,10 +144,10 @@ def test_success_clears_backoff():
 
 def test_cadence_follows_window_state_and_pi_is_truthful():
     status_payload.default.configure_accounts(["A"])
-    p, clock, _ = clocked([({"s": 1, "w": 1, "sr": -1, "wr": 100}, 0)])
+    p, clock, _ = clocked([ok(1, 1, -1, 100)])
     p.fetch()
     assert status()["pi"] == p.policy.config.idle_interval
-    p, clock, _ = clocked([({"s": 1, "w": 1, "sr": 120, "wr": 100}, 0)])
+    p, clock, _ = clocked([ok(1, 1, 120, 100)])
     p.fetch()
     assert status()["pi"] == p.policy.config.active_interval
 
@@ -178,7 +168,7 @@ def test_no_window_and_endpoint_down_sends_no_billed_message():
     status_payload.default.configure_accounts(["A"])
     clock = Clock()
     p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(), token_fn=lambda: "t", clock=clock)
-    p.usage_sources.primary_cls, p.usage_sources.message_cls = Down, Msg
+    p.usage_source.primary_cls, p.usage_source.message_cls = Down, Msg
     p.fetch()                        # unknown window, no prompt: must stay silent
     clock.t = p.policy.backoff_until
     p.policy.record_success(clock.t, {"sr": -1})  # known: no window running
@@ -201,13 +191,13 @@ def test_message_probe_allowed_after_a_prompt():
     clock = Clock()
     p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(last_prompt_at=clock.t - 30),
                              token_fn=lambda: "t", clock=clock)
-    p.usage_sources.primary_cls, p.usage_sources.message_cls = Down, Msg
+    p.usage_source.primary_cls, p.usage_source.message_cls = Down, Msg
     assert p.fetch() is True
 
 
 def test_backoff_makes_account_not_due_until_elapsed():
     status_payload.default.configure_accounts(["A"])
-    p, clock, _ = clocked([({"error": "rate_limit", "wait": 200, "s": 100}, 200)])
+    p, clock, _ = clocked([O.rate_limited(200, {"s": 100})])
     p.fetch()
     assert not p.due(clock.t + 599)
     assert p.due(clock.t + 781)
@@ -218,8 +208,8 @@ def test_skipped_message_probe_does_not_climb_the_backoff_ladder():
     clock = Clock()
     p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(),
                              token_fn=lambda: "t", clock=clock)
-    p.usage_sources.mode = "message"
-    p.usage_sources.message_gate = lambda: False
+    p.usage_source.mode = "message"
+    p.usage_source.message_gate = lambda: False
     for _ in range(3):
         p.fetch()
         clock.t = p.policy.backoff_until
@@ -232,7 +222,7 @@ def test_account_without_token_is_not_retried_every_tick():
     p = daemon.AccountPoller(
         Account(label="x"), 1, poll_interval=300, watcher=FakeWatcher(),
         token_fn=lambda: None, clock=lambda: clock[0],
-        collector_factory=lambda t: FakeCollector(GOOD),
+        usage_source=FakeUsageSource([GOOD]),
     )
     status_payload.default.configure_accounts(["A", "B"])
     assert p.due()
@@ -245,7 +235,9 @@ def test_account_without_token_is_not_retried_every_tick():
 
 def test_stale_publish_clears_a_previous_token_error():
     status_payload.default.configure_accounts(["A"])
-    p, clock, _ = clocked([({"error": "token_expired"}, 60), FAIL])
+    p, clock, _ = clocked([GOOD, O.expired(60), FAIL])
+    p.fetch()
+    clock.t += 4000
     p.fetch()
     assert status()["err"] == "token_expired"
     clock.t += 4000
@@ -255,28 +247,27 @@ def test_stale_publish_clears_a_previous_token_error():
 
 
 def test_connection_errors_retry_soon_without_climbing_the_ladder():
-    from collector import CONNECTION_ERROR_WAIT
     status_payload.default.configure_accounts(["A"])
-    p, clock, calls = clocked([(None, CONNECTION_ERROR_WAIT)] * 5 + [GOOD])
+    p, clock, calls = clocked([O.unreachable("network", 10, offline=True)] * 5 + [GOOD])
     for _ in range(5):  # offline for a while
         assert p.fetch() is False
         assert p.policy.backoff_until - clock.t <= 60
         clock.t = p.policy.backoff_until
     assert p.policy.failures == 0
     assert p.fetch() is True  # WiFi back: data resumes at the next retry
-    assert len(calls) == 6
+    assert calls.calls == 6
 
 
 def test_real_retry_after_of_ten_seconds_still_climbs_the_ladder():
     status_payload.default.configure_accounts(["A"])
-    p, clock, _ = clocked([(None, 10)])  # plain 10, not a connection error
+    p, clock, _ = clocked([O.unreachable("network", 10)])  # plain 10, not a connection error
     p.fetch()
     assert p.policy.backoff_until - clock.t == 600 and p.policy.failures == 1
 
 
 def test_rate_limit_then_success_leaves_no_internal_keys():
     status_payload.default.configure_accounts(["A"])
-    p, clock, _ = clocked([({"error": "rate_limit", "wait": 900, "s": 42, "w": 7, "sr": 100, "wr": 5000}, 900),
+    p, clock, _ = clocked([O.rate_limited(900, {"s": 42, "w": 7, "sr": 100, "wr": 5000}),
                            GOOD])
     p.fetch()
     limited = status()
@@ -290,14 +281,14 @@ def test_rate_limit_then_success_leaves_no_internal_keys():
 
 def test_token_expired_does_not_leak_error_key():
     status_payload.default.configure_accounts(["A"])
-    p, _, _ = clocked([({"error": "token_expired"}, 60)])
+    p, _, _ = clocked([O.expired(60)])
     p.fetch()
     body = status()
     assert body["err"] == "token_expired" and "error" not in body
 
 
 def test_unknown_usage_is_never_zero_on_any_failure_path():
-    for result in [FAIL, ({"error": "token_expired"}, 60), ({"error": "rate_limit", "wait": 5}, 5)]:
+    for result in [FAIL, O.expired(60), O.rate_limited(5)]:
         status_payload.default.reset()
         status_payload.default.configure_accounts(["A"])
         p, _, _ = clocked([result])
@@ -312,3 +303,68 @@ def test_language_is_not_sent_until_set():
     p.fetch()
     p.push_activity()
     assert "lang" not in status()
+
+
+# --- outcome mapping with real Source health in the loop (#72) -------------
+
+def test_skipped_outcome_holds_without_climbing_the_ladder_or_hurting_health():
+    status_payload.default.configure_accounts(["A"])
+    p, clock, source = clocked([O.skipped("window safety", 60)])
+    for _ in range(3):
+        assert p.fetch() is False
+        clock.t = p.policy.backoff_until
+    assert p.policy.failures == 0 and p.policy.backoff_until <= clock.t + 60
+    assert source.health.state is None and status()["ok"] is False
+
+
+def test_missing_token_records_login_required_in_health_and_holds_briefly():
+    status_payload.default.configure_accounts(["A"])
+    source = FakeUsageSource([GOOD])
+    clock = Clock()
+    p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(),
+                             token_fn=lambda: None, usage_source=source, clock=clock)
+    assert p.fetch() is False
+    assert source.calls == 0
+    assert (source.health.state, source.health.last_failure_class) == ("down", "token_expired")
+    assert p.policy.backoff_until - clock.t == 60
+    body = status()
+    assert body["hs"] == "down" and body["err"] == "no_token"
+
+
+def test_health_follows_outcomes_through_the_poller():
+    status_payload.default.configure_accounts(["A"])
+    p, clock, source = clocked([GOOD, O.rate_limited(120, {"s": 100}), GOOD])
+    p.fetch()
+    assert status()["hs"] == "ok"
+    clock.t += 4000
+    p.fetch()
+    assert status()["hs"] == "down" and status()["err"] == "rate_limit"
+    clock.t += 4000
+    p.fetch()
+    assert status()["hs"] == "ok" and not status().get("err")
+
+
+def test_failed_fetch_keeps_previous_reading_marked_stale():
+    status_payload.default.configure_accounts(["A"])
+    p, clock, _ = clocked([GOOD, FAIL])
+    p.fetch()
+    clock.t += 4000
+    p.fetch()
+    body = status()
+    assert body["st"] is True and body["s"] == 42
+
+
+def test_rate_limit_wait_is_honoured_for_one_session_window_at_most():
+    status_payload.default.configure_accounts(["A"])
+    p, clock, _ = clocked([O.rate_limited(10_000_000)])
+    p.fetch()
+    assert 0 < p.policy.backoff_until - clock.t <= 5 * 3600
+
+
+def test_accounts_fail_independently_through_outcomes():
+    status_payload.default.configure_accounts(["A", "B"])
+    poller(0, "t", GOOD).fetch()
+    poller(1, "t", O.expired(60)).fetch()
+    body = status()
+    assert body["ok"] is True and body["s"] == 42
+    assert body["a2"]["ok"] is False and body["a2"]["err"] == "token_expired"
