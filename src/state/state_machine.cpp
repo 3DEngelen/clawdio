@@ -1,29 +1,114 @@
 #include "state_machine.h"
 #include "app_state.h"
+#include "state_transition.h"
 #include "../i18n/i18n.h"
 #include "accounts.h"
+#include "inbox_lock.h"
+#include "../api/status_payload.h"
+#include "notification_line.h"
 #include "../animation/anim_engine.h"
-#include "../display/display_engine.h"
+#include "../display/view_model.h"
+#include "../display/usage_view.h"
+#include "../display/health_view.h"
+#include "../display/header_strip.h"
 #include "../display/contextual_messenger.h"
 #include "../config/config.h"
 #include "../utils/debug.h"
 
 #include <Arduino.h>
+#include <stdio.h>
 #include <string.h>
 
 // =============================================================
 // State Machine Implementation
 // =============================================================
 
-static app_state_t _current_state = STATE_BOOT;
-static uint32_t    _state_enter_ms = 0;
-static uint32_t    _idle_counter_ms = 0;
-static bool        _escalation_fired = false;
+// The rules live in state_transition.cpp (pure, host-tested); this file reads the
+// shared data into the rules' inputs and applies what they return to the engines.
+static transition_state_t _st = transition_initial(0);
+static Inbox       _inbox(inbox_platform_lock());
+// NOTE: positional initialisation (the riscv32 GCC 8.4 mis-parses designated initialisers of nested aggregates).
+static const machine_data_t _data_initial = {
+    APP_WIFI_OFF,           // wifi_status
+    ACTIVITY_IDLE,          // activity
+    { 0, 0, 0, 0, 60, false, false, false, "",
+      TOKEN_WARNING_PCT, TOKEN_LOW_PCT, TOKEN_CRITICAL_PCT }, // tokens
+    0,                      // last_api_update_ms
+    true,                   // first_message_today
+    false,                  // weekly_reset
+    "",                     // last_error
+    ""                      // activity_detail
+};
+static machine_data_t D = _data_initial;     // the state machine's own data: logic task only
+static NotificationLine _line;               // the one owner of the Notification line (notification_line.h)
+static volatile uint8_t _activity_pub = ACTIVITY_IDLE;   // for the API task's poll interval (one byte, written by the logic task)
+
+// The display snapshot (view_model.h). _view is the working copy only the logic task touches;
+// _published is the copy the display task reads, replaced whole under the inbox lock seam.
+static display_view_t _view = display_view_initial();
+static display_view_t _published = display_view_initial();
+static uint32_t       _seq = 1;              // bumped on every publish that changed something
 static bool        _debug_override = false;
-static volatile bool _swap_requested = false;  // set by the display task (touch swap), consumed by evaluate()
-static volatile bool _wake_requested = false;  // set by the display task (touch), consumed by evaluate()
-static uint8_t     _consecutive_errors = 0;
-static bool        _woke_up_recently = false;
+static volatile bool _swap_requested = false;  // set while applying a swipe event, consumed by evaluate()
+static volatile bool _wake_requested = false;  // set while applying EVENT_WAKE (touch posts it), consumed by evaluate()
+
+// --- The display snapshot ---
+
+static void _set_focus(bool on, const char *text) {
+    _view.focus = on;
+    if (on && text) {
+        strncpy(_view.focus_text, text, sizeof(_view.focus_text) - 1);
+        _view.focus_text[sizeof(_view.focus_text) - 1] = '\0';
+    }
+}
+
+// Each request restarts the mode's animation, even for the same mode (gauge_seq tells the compositor).
+static void _set_gauge(uint8_t mode) {
+    _view.gauge_mode = mode;
+    _view.gauge_seq++;
+}
+
+static uint8_t _wifi_icon(wifi_status_t w) {
+    if (w == APP_WIFI_CONNECTED) return 2;
+    if (w == APP_WIFI_CONNECTING || w == APP_WIFI_NEEDS_SETUP) return 1;   // setup: the AP is up and waiting, not a red X
+    return 0;
+}
+
+// Rebuilds everything derived from the current data, then publishes the snapshot if it changed.
+// Runs at the end of every logic-task entry point that can change what the screen shows.
+static void _publish() {
+    // Header strip: copy out of Accounts here, in the logic task, never in the display task.
+    {
+        Accounts::Guard guard;
+        header_view_t &hv = _view.header;
+        hv.account_count = Accounts::count();
+        hv.displayed = Accounts::displayed();
+        header_label(hv.label, sizeof(hv.label), Accounts::slot(hv.displayed).label, hv.displayed);
+        hv.hidden_attention = Accounts::hidden_needs_attention(D.tokens.critical_pct);
+    }
+    _view.wifi = _wifi_icon(D.wifi_status);
+    _activity_pub = D.activity;
+    strncpy(_view.notification, _line.text(), sizeof(_view.notification) - 1);
+    _view.notification[sizeof(_view.notification) - 1] = '\0';
+    strncpy(_view.detail, D.activity_detail, sizeof(_view.detail) - 1);
+    _view.detail[sizeof(_view.detail) - 1] = '\0';
+
+    if (display_view_equal(_view, _published)) return;   // field-wise: padding and bytes after a NUL are not a change
+    const inbox_lock_t &l = inbox_platform_lock();   // the lock seam of #81: a short critical section around one struct copy
+    if (l.lock) l.lock(l.ctx);
+    memcpy(&_published, &_view, sizeof(_view));
+    _seq++;
+    if (l.unlock) l.unlock(l.ctx);
+}
+
+uint32_t StateMachine::read_snapshot(display_view_t &out) {
+    const inbox_lock_t &l = inbox_platform_lock();
+    if (l.lock) l.lock(l.ctx);
+    memcpy(&out, &_published, sizeof(out));
+    const uint32_t seq = _seq;
+    if (l.unlock) l.unlock(l.ctx);
+    return seq;
+}
 
 // --- State name strings ---
 static const char* _state_names[] = {
@@ -41,499 +126,168 @@ static const char* _state_names[] = {
 static void _apply_display_chrome(app_state_t new_state) {
     // Apply Focus Mode and Gauge Mode for specific states
     if (new_state == STATE_CONNECTING_WIFI || new_state == STATE_BOOT) {
-        DisplayEngine::set_focus_mode(true, new_state == STATE_BOOT ? I18n::tr(S_HL_BOOTING) : I18n::tr(S_HL_CONNECTING));
-        DisplayEngine::set_gauge_mode(1); // GAUGE_MODE_LOADING
+        _set_focus(true, new_state == STATE_BOOT ? I18n::tr(S_HL_BOOTING) : I18n::tr(S_HL_CONNECTING));
+        _set_gauge(1); // GAUGE_MODE_LOADING
     } else if (new_state == STATE_WIFI_SETUP) {
-        DisplayEngine::set_focus_mode(true, I18n::tr(S_HL_SETUP_WIFI));
-        DisplayEngine::set_gauge_mode(1); // GAUGE_MODE_LOADING
+        _set_focus(true, I18n::tr(S_HL_SETUP_WIFI));
+        _set_gauge(1); // GAUGE_MODE_LOADING
     } else if (new_state == STATE_WIFI_FAILED) {
-        DisplayEngine::set_focus_mode(true, I18n::tr(S_HL_OFFLINE));
-        DisplayEngine::set_gauge_mode(0); // NORMAL
+        _set_focus(true, I18n::tr(S_HL_OFFLINE));
+        _set_gauge(0); // NORMAL
     } else if (new_state == STATE_ERROR) {
-        // g_app_data.last_error is a dynamic error-code string (not a
+        // D.last_error is a dynamic error-code string (not a
         // translatable literal) — left exactly as-is when present.
-        DisplayEngine::set_focus_mode(true, g_app_data.last_error[0] != '\0' ? g_app_data.last_error : I18n::tr(S_HL_API_ERROR));
-        DisplayEngine::set_gauge_mode(0); // NORMAL
+        _set_focus(true, D.last_error[0] != '\0' ? D.last_error : I18n::tr(S_HL_API_ERROR));
+        _set_gauge(0); // NORMAL
     } else if (new_state == STATE_RATE_LIMITED) {
-        DisplayEngine::set_focus_mode(true, I18n::tr(S_RATELIM_0));
-        DisplayEngine::set_gauge_mode(0); // NORMAL
+        _set_focus(true, I18n::tr(S_RATELIM_0));
+        _set_gauge(0); // NORMAL
     } else if (new_state == STATE_LOGIN_REQUIRED) {
         // "FACA LOGIN" (no cedilla) — the 5x7 bitmap font only covers ASCII
         // 32-126, matching the rest of the codebase's accent-free PT strings.
-        DisplayEngine::set_focus_mode(true, I18n::tr(S_LOGIN_0));
-        DisplayEngine::set_gauge_mode(0); // NORMAL
+        _set_focus(true, I18n::tr(S_LOGIN_0));
+        _set_gauge(0); // NORMAL
     } else if (new_state == STATE_SLEEPING || new_state == STATE_YAWNING) {
-        DisplayEngine::set_focus_mode(true, new_state == STATE_SLEEPING ? "Zzz..." : "");
-        DisplayEngine::set_gauge_mode(5); // GAUGE_MODE_OFF
+        _set_focus(true, new_state == STATE_SLEEPING ? "Zzz..." : "");
+        _set_gauge(5); // GAUGE_MODE_OFF
     } else if (new_state == STATE_CELEBRATION) {
-        DisplayEngine::set_focus_mode(true, ""); // Just the mascot
-        DisplayEngine::set_gauge_mode(0); // NORMAL
+        _set_focus(true, ""); // Just the mascot
+        _set_gauge(0); // NORMAL
     } else {
-        DisplayEngine::set_focus_mode(false, "");
+        _set_focus(false, "");
 
         // Percentage/"Used" text competes visually with the mascot + gauge
         // during activities, so hide it for those and restore it otherwise.
         bool is_activity = (new_state == STATE_THINKING || new_state == STATE_READING ||
                              new_state == STATE_WORKING || new_state == STATE_COMPILING);
-        DisplayEngine::set_usage_visible(!is_activity);
+        _view.usage_visible = !is_activity;
 
         // Gauge dynamic colors for activities
         if (new_state == STATE_THINKING) {
-            DisplayEngine::set_gauge_mode(3); // GAUGE_MODE_PULSE_BLUE
+            _set_gauge(3); // GAUGE_MODE_PULSE_BLUE
         } else if (new_state == STATE_READING) {
-            DisplayEngine::set_gauge_mode(2); // GAUGE_MODE_RADAR
+            _set_gauge(2); // GAUGE_MODE_RADAR
         } else if (new_state == STATE_COMPILING) {
-            DisplayEngine::set_gauge_mode(1); // GAUGE_MODE_LOADING (spinner fits "building")
+            _set_gauge(1); // GAUGE_MODE_LOADING (spinner fits "building")
         } else if (new_state == STATE_ANSWER_FINISHED) {
-            DisplayEngine::set_gauge_mode(4); // GAUGE_MODE_PULSE_GREEN
+            _set_gauge(4); // GAUGE_MODE_PULSE_GREEN
         } else if (new_state == STATE_COOL) {
-            DisplayEngine::set_gauge_mode(6); // GAUGE_MODE_CYBERPUNK
+            _set_gauge(6); // GAUGE_MODE_CYBERPUNK
         } else if (new_state == STATE_IDLE) {
-            DisplayEngine::set_gauge_mode(7); // GAUGE_MODE_BREATHING
+            _set_gauge(7); // GAUGE_MODE_BREATHING
         } else {
-            DisplayEngine::set_gauge_mode(0); // GAUGE_MODE_NORMAL
+            _set_gauge(0); // GAUGE_MODE_NORMAL
         }
     }
 
     // The CLI's "show me any expression on demand" mode: whatever state was
     // forced, always show just the mascot — overrides everything above.
     if (_debug_override) {
-        DisplayEngine::set_focus_mode(true, "");
-        DisplayEngine::set_gauge_mode(0);
+        _set_focus(true, "");
+        _set_gauge(0);
     }
 }
 
 // --- Apply state change ---
-static void _apply_state(app_state_t new_state) {
-    if (new_state == _current_state) return;
+static void _apply_state(app_state_t new_state, uint32_t now) {
+    if (new_state == _st.current) return;
 
-    app_state_t old_state = _current_state;
-    _current_state = new_state;
-    _state_enter_ms = millis();
-    _escalation_fired = false;
-
-    // Tracks repeated failures so the mascot can get visibly fed up (see the
-    // ANIM_ANGRY override below) instead of showing the same calm ERROR/
-    // OVERLOADED loop no matter how many times in a row things go wrong.
-    if (new_state == STATE_ERROR || new_state == STATE_RATE_LIMITED || new_state == STATE_LOGIN_REQUIRED) {
-        _consecutive_errors++;
-    } else if (new_state == STATE_IDLE || new_state == STATE_ANSWER_FINISHED) {
-        _consecutive_errors = 0;
-    }
-
-    // A real wake-up (not a false alarm) — consumed by STATE_IDLE below to
-    // fire ANIM_LOVE on the first activity after sleeping, same idea as
-    // first_message_today but for "welcome back" instead of "good morning".
-    if (old_state == STATE_YAWNING && new_state == STATE_IDLE) {
-        _woke_up_recently = true;
-    }
-
-    g_app_data.previous_state = old_state;
-    g_app_data.current_state = new_state;
+    const app_state_t old_state = _st.current;
+    const state_anim_map_t *map = get_state_anim_map(new_state);
+    const transition_enter_plan_t plan = transition_enter(_st, new_state, now, map);
 
     LOG_STATE("Transition: %s -> %s",
               StateMachine::state_name(old_state),
               StateMachine::state_name(new_state));
 
-    // Notify messenger
-    ContextualMessenger::on_state_change(new_state);
-
     _apply_display_chrome(new_state);
 
-    // Look up animation mapping
-    const state_anim_map_t *map = get_state_anim_map(new_state);
+    // Notify messenger (it asks for its narration through line())
+    ContextualMessenger::on_state_change(new_state);
+
     if (map) {
-        // Repeated ERROR/RATE_LIMITED without a clean resolution in between
-        // escalates to ANIM_ANGRY instead of the state's normal calm loop —
-        // ANIM_ANGRY was fully defined (registry entry + generated sprite)
-        // but never wired to anything, so it never actually played.
-        bool angry = (new_state == STATE_ERROR || new_state == STATE_RATE_LIMITED || new_state == STATE_LOGIN_REQUIRED) &&
-                     _consecutive_errors >= ERROR_ANGER_THRESHOLD;
-        anim_id_t base_anim = angry ? ANIM_ANGRY : map->primary_anim;
-
-        // Set base animation
-        AnimEngine::set_base_anim(base_anim);
-
-        if (angry) {
-            AnimEngine::play(ANIM_ANGRY, true);
-        }
-        // Custom enter animation logic for YAWNING (waking up)
-        else if (old_state == STATE_SLEEPING && new_state == STATE_YAWNING) {
-            AnimEngine::play(ANIM_YAWNING, true);
-            AnimEngine::queue(ANIM_SURPRISED);
-        }
-        // Custom enter animation for YAWNING (falling asleep)
-        else if (new_state == STATE_YAWNING) {
-            AnimEngine::play(ANIM_YAWNING, true);
-        }
-        // Enter animations from Pilar 4a
-        else if (old_state == STATE_IDLE && (new_state == STATE_THINKING || new_state == STATE_WORKING || new_state == STATE_LOW_TOKENS)) {
-            AnimEngine::play(ANIM_SURPRISED, true);
-        }
-        else if (old_state == STATE_ERROR && new_state == STATE_IDLE) {
-            AnimEngine::play(ANIM_HAPPY, true);
-        }
-        // Play enter animation if defined
-        else if (map->enter_anim != ANIM_NONE) {
-            AnimEngine::play(map->enter_anim, true);
-        } else {
-            AnimEngine::play(map->primary_anim, true);
-        }
-
-        // Update backlight
-        DisplayEngine::set_brightness(map->backlight);
+        AnimEngine::set_base_anim(plan.base);
+        AnimEngine::play(plan.play, true);
+        if (plan.queue != ANIM_NONE) AnimEngine::queue(plan.queue);
+        _view.brightness = map->backlight;
     }
 }
 
 // --- Public API ---
 
 void StateMachine::init() {
-    _current_state = STATE_BOOT;
-    _state_enter_ms = millis();
-    _idle_counter_ms = 0;
-    
+    _st = transition_initial(millis());
+    D = _data_initial;
+    _line.reset();
+    _view = display_view_initial();
+    _debug_override = false;
+    _swap_requested = false;
+    _wake_requested = false;
+    _activity_pub = ACTIVITY_IDLE;
+    _publish();
     LOG_STATE("State Machine initialized");
 }
 
-bool StateMachine::evaluate() {
+static uint32_t _random_bits(void *) { return esp_random(); }
+
+static bool _evaluate_rules(uint32_t now) {
     if (_debug_override) return false;
 
-    uint32_t now = millis();
-    // After an account swap a per-account problem screen (login required,
-    // rate limited, error) belongs to the account no longer displayed: skip
-    // its 5 s hold so this pass re-evaluates straight away. Done here, in the
-    // logic task, because _state_enter_ms is only ever written by it.
-    if (_swap_requested) {
-        _swap_requested = false;
-        if (_current_state == STATE_LOGIN_REQUIRED || _current_state == STATE_RATE_LIMITED || _current_state == STATE_ERROR) {
-            _state_enter_ms = now - 5001;
-        }
+    transition_inputs_t in;
+    in.wifi                = D.wifi_status;
+    in.activity            = D.activity;
+    in.hidden_activity     = ACTIVITY_IDLE;
+    // Only the states that read the hidden Account's activity take the Accounts lock.
+    if (_st.current == STATE_IDLE || _st.current == STATE_SLEEPING || _st.current == STATE_YAWNING) {
+        in.hidden_activity = Accounts::hidden_activity();
     }
-    uint32_t in_state_ms = now - _state_enter_ms;
-    app_state_t next = _current_state;
-    
-    // Access shared app data
-    wifi_status_t wifi = g_app_data.wifi_status;
-    activity_t    activity = g_app_data.activity;
-    uint8_t       session_pct = g_app_data.tokens.session_pct;
-    uint8_t       warning_pct  = g_app_data.tokens.warning_pct;
-    uint8_t       low_pct      = g_app_data.tokens.low_pct;
-    uint8_t       critical_pct = g_app_data.tokens.critical_pct;
-    
-    switch (_current_state) {
-        
-        // --- BOOT ---
-        case STATE_BOOT:
-            if (wifi == APP_WIFI_NEEDS_SETUP) {
-                next = STATE_WIFI_SETUP;
-            } else {
-                next = STATE_CONNECTING_WIFI;
-            }
-            break;
-            
-        // --- WIFI_SETUP ---
-        case STATE_WIFI_SETUP:
-            if (wifi == APP_WIFI_CONNECTING) {
-                next = STATE_CONNECTING_WIFI;
-            }
-            break;
-        
-        // --- CONNECTING_WIFI ---
-        case STATE_CONNECTING_WIFI:
-            if (wifi == APP_WIFI_CONNECTED) {
-                next = STATE_IDLE;
-            } else if (wifi == APP_WIFI_FAILED && in_state_ms > WIFI_RETRY_DELAY_MS) {
-                next = STATE_WIFI_FAILED;
-            } else if (wifi == APP_WIFI_NEEDS_SETUP) {
-                next = STATE_WIFI_SETUP;
-            }
-            break;
-        
-        // --- APP_WIFI_FAILED ---
-        case STATE_WIFI_FAILED:
-            if (wifi == APP_WIFI_CONNECTED) {
-                next = STATE_IDLE;
-            } else if (wifi == APP_WIFI_CONNECTING) {
-                next = STATE_CONNECTING_WIFI;
-            }
-            break;
-        
-        // --- IDLE ---
-        case STATE_IDLE:
-            // Check for special events first
-            if (g_app_data.weekly_reset) {
-                g_app_data.weekly_reset = false;
-                next = STATE_CELEBRATION;
-                break;
-            }
-            if (g_app_data.first_message_today && activity != ACTIVITY_IDLE) {
-                g_app_data.first_message_today = false;
-                next = STATE_LOVE;
-                break;
-            }
-            if (_woke_up_recently && activity != ACTIVITY_IDLE) {
-                _woke_up_recently = false;
-                next = STATE_LOVE;
-                break;
-            }
+    const token_data_t &t  = D.tokens;
+    in.session_pct         = t.session_pct;
+    in.warning_pct         = t.warning_pct;
+    in.low_pct             = t.low_pct;
+    in.critical_pct        = t.critical_pct;
+    // Unknown usage (ADR 0004): nothing was ever reported - not valid, not an old reading
+    // reused, and the 0 is just the initial value. It must not read as 0%.
+    in.usage_known         = t.valid || t.stale || t.session_pct != 0;
+    in.weekly_reset        = D.weekly_reset;
+    in.first_message_today = D.first_message_today;
+    in.swap_requested      = _swap_requested;
+    in.wake_requested      = _wake_requested;
+    _swap_requested = false;
+    _wake_requested = false;
 
-            // Micro-interactions (look around, blink)
-            // LOGIC_TICK_MS = 500ms. 5% chance = ~1 every 10 seconds.
-            if (in_state_ms > 3000 && (esp_random() % 20) == 0) {
-                uint32_t r = esp_random() % 3;
-                if (r == 0) AnimEngine::play(ANIM_LOOK_LEFT, true);
-                else if (r == 1) AnimEngine::play(ANIM_LOOK_RIGHT, true);
-                else AnimEngine::play(ANIM_BLINK, true);
-            }
-            
-            // Activity-based transitions
-            if (activity == ACTIVITY_THINKING) { next = STATE_THINKING; break; }
-            if (activity == ACTIVITY_READING)  { next = STATE_READING;  break; }
-            if (activity == ACTIVITY_WRITING)  { next = STATE_WORKING;  break; }
-            if (activity == ACTIVITY_BUILDING) { next = STATE_COMPILING; break; }
-            if (activity == ACTIVITY_ERROR)    { next = STATE_ERROR;    break; }
-            if (activity == ACTIVITY_RATE_LIMIT) { next = STATE_RATE_LIMITED; break; }
-            if (activity == ACTIVITY_LOGIN_REQUIRED) { next = STATE_LOGIN_REQUIRED; break; }
+    transition_random_t rng = { _random_bits, nullptr };
+    const transition_result_t r = transition_evaluate(_st, in, now, rng);
 
-            // Token-based transitions (session_pct is usage %, so higher is worse)
-            if (session_pct >= critical_pct) { next = STATE_ENDING; break; }
-            if (session_pct >= low_pct)      { next = STATE_SAD; break; }
-            if (session_pct >= warning_pct)  { next = STATE_LOW_TOKENS; break; }
-            
-            // Idle timeout → sleeping. The clock only runs while the hidden
-            // account is idle too (activity on either keeps the device awake).
-            if (Accounts::hidden_activity() != ACTIVITY_IDLE) {
-                _idle_counter_ms = 0;
-            } else {
-                _idle_counter_ms += LOGIC_TICK_MS;
-            }
-            if (_idle_counter_ms >= IDLE_TIMEOUT_MS) {
-                next = STATE_YAWNING;
-                _idle_counter_ms = 0;
-            }
-            
-            // Random cool trigger when tokens are abundant (e.g. <= 5%)
-            // 1 in 1200 chance every 500ms = ~1 every 10 minutes.
-            if (session_pct <= TOKEN_GREAT_PCT && (esp_random() % 1200) == 0) {
-                next = STATE_COOL;
-            }
-            break;
-        
-        // --- THINKING ---
-        case STATE_THINKING:
-            if (!_escalation_fired && in_state_ms > STATE_ESCALATION_MS) {
-                AnimEngine::play(ANIM_CURIOUS, true);
-                _escalation_fired = true;
-            }
-            if (in_state_ms > 1500) {
-                if (activity == ACTIVITY_READING)  { next = STATE_READING;  break; }
-                if (activity == ACTIVITY_WRITING)  { next = STATE_WORKING;  break; }
-                if (activity == ACTIVITY_BUILDING) { next = STATE_COMPILING; break; }
-            }
-            if (activity == ACTIVITY_DONE)     { next = STATE_ANSWER_FINISHED; break; }
-            if (activity == ACTIVITY_ERROR)    { next = STATE_ERROR; break; }
-            if (activity == ACTIVITY_RATE_LIMIT) { next = STATE_RATE_LIMITED; break; }
-            if (activity == ACTIVITY_LOGIN_REQUIRED) { next = STATE_LOGIN_REQUIRED; break; }
-            if (activity == ACTIVITY_IDLE && in_state_ms > 3000) { next = STATE_IDLE; break; }
-            break;
+    if (r.consume_weekly_reset)  D.weekly_reset = false;
+    if (r.consume_first_message) D.first_message_today = false;
+    if (r.play != ANIM_NONE)     AnimEngine::play(r.play, true);
+    if (r.deep_sleep_text)       _set_focus(true, "...");
 
-        // --- READING ---
-        case STATE_READING:
-            if (in_state_ms > 1500) {
-                if (activity == ACTIVITY_WRITING)  { next = STATE_WORKING;  break; }
-                if (activity == ACTIVITY_THINKING) { next = STATE_THINKING; break; }
-            }
-            if (activity == ACTIVITY_DONE)     { next = STATE_ANSWER_FINISHED; break; }
-            if (activity == ACTIVITY_ERROR)    { next = STATE_ERROR; break; }
-            if (activity == ACTIVITY_RATE_LIMIT) { next = STATE_RATE_LIMITED; break; }
-            if (activity == ACTIVITY_LOGIN_REQUIRED) { next = STATE_LOGIN_REQUIRED; break; }
-            if (activity == ACTIVITY_IDLE && in_state_ms > 2000) { next = STATE_IDLE; break; }
-            break;
-
-        // --- WORKING ---
-        case STATE_WORKING:
-            if (in_state_ms > 1500) {
-                if (activity == ACTIVITY_BUILDING) { next = STATE_COMPILING; break; }
-                if (activity == ACTIVITY_READING)  { next = STATE_READING;  break; }
-                if (activity == ACTIVITY_THINKING) { next = STATE_THINKING; break; }
-            }
-            if (activity == ACTIVITY_DONE)     { next = STATE_ANSWER_FINISHED; break; }
-            if (activity == ACTIVITY_ERROR)    { next = STATE_ERROR; break; }
-            if (activity == ACTIVITY_RATE_LIMIT) { next = STATE_RATE_LIMITED; break; }
-            if (activity == ACTIVITY_LOGIN_REQUIRED) { next = STATE_LOGIN_REQUIRED; break; }
-            if (activity == ACTIVITY_IDLE && in_state_ms > 2000) { next = STATE_IDLE; break; }
-            break;
-
-        // --- COMPILING ---
-        case STATE_COMPILING:
-            if (!_escalation_fired && in_state_ms > STATE_ESCALATION_MS) {
-                AnimEngine::play(ANIM_LOOK_LEFT, true);
-                _escalation_fired = true;
-            }
-            if (in_state_ms > 1500) {
-                if (activity == ACTIVITY_THINKING) { next = STATE_THINKING; break; }
-                if (activity == ACTIVITY_WRITING)  { next = STATE_WORKING; break; }
-            }
-            if (activity == ACTIVITY_DONE)  { next = STATE_ANSWER_FINISHED; break; }
-            if (activity == ACTIVITY_ERROR) { next = STATE_ERROR; break; }
-            if (activity == ACTIVITY_RATE_LIMIT) { next = STATE_RATE_LIMITED; break; }
-            if (activity == ACTIVITY_LOGIN_REQUIRED) { next = STATE_LOGIN_REQUIRED; break; }
-            if (activity == ACTIVITY_IDLE && in_state_ms > 3000) { next = STATE_IDLE; break; }
-            break;
-
-        // --- ANSWER_FINISHED ---
-        case STATE_ANSWER_FINISHED:
-            if (in_state_ms > 3000) { next = STATE_IDLE; }
-            if (activity == ACTIVITY_THINKING) { next = STATE_THINKING; }
-            break;
-        
-        // --- LOW_TOKENS ---
-        case STATE_LOW_TOKENS:
-            if (session_pct < warning_pct) { next = STATE_IDLE; break; }
-            if (session_pct >= low_pct) { next = STATE_SAD; break; }
-            // Low tokens is a warning overlay, not a lockout — keep reflecting
-            // Claude's real activity exactly like STATE_IDLE does, instead of
-            // freezing on the low-token face while work keeps happening.
-            if (activity == ACTIVITY_THINKING) { next = STATE_THINKING; break; }
-            if (activity == ACTIVITY_READING)  { next = STATE_READING;  break; }
-            if (activity == ACTIVITY_WRITING)  { next = STATE_WORKING;  break; }
-            if (activity == ACTIVITY_BUILDING) { next = STATE_COMPILING; break; }
-            if (activity == ACTIVITY_ERROR)    { next = STATE_ERROR;    break; }
-            if (activity == ACTIVITY_RATE_LIMIT) { next = STATE_RATE_LIMITED; break; }
-            if (activity == ACTIVITY_LOGIN_REQUIRED) { next = STATE_LOGIN_REQUIRED; break; }
-            break;
-
-        // --- SAD ---
-        case STATE_SAD:
-            if (session_pct < low_pct) { next = STATE_LOW_TOKENS; break; }
-            if (session_pct >= critical_pct) { next = STATE_ENDING; break; }
-            if (activity == ACTIVITY_THINKING) { next = STATE_THINKING; break; }
-            if (activity == ACTIVITY_READING)  { next = STATE_READING;  break; }
-            if (activity == ACTIVITY_WRITING)  { next = STATE_WORKING;  break; }
-            if (activity == ACTIVITY_BUILDING) { next = STATE_COMPILING; break; }
-            if (activity == ACTIVITY_ERROR)    { next = STATE_ERROR;    break; }
-            if (activity == ACTIVITY_RATE_LIMIT) { next = STATE_RATE_LIMITED; break; }
-            if (activity == ACTIVITY_LOGIN_REQUIRED) { next = STATE_LOGIN_REQUIRED; break; }
-            break;
-
-        // --- ENDING ---
-        case STATE_ENDING:
-            if (session_pct < critical_pct) { next = STATE_SAD; break; }
-            if (session_pct >= 100) { next = STATE_OVERLOADED; break; }
-            if (activity == ACTIVITY_THINKING) { next = STATE_THINKING; break; }
-            if (activity == ACTIVITY_READING)  { next = STATE_READING;  break; }
-            if (activity == ACTIVITY_WRITING)  { next = STATE_WORKING;  break; }
-            if (activity == ACTIVITY_BUILDING) { next = STATE_COMPILING; break; }
-            if (activity == ACTIVITY_ERROR)    { next = STATE_ERROR;    break; }
-            if (activity == ACTIVITY_RATE_LIMIT) { next = STATE_RATE_LIMITED; break; }
-            if (activity == ACTIVITY_LOGIN_REQUIRED) { next = STATE_LOGIN_REQUIRED; break; }
-            break;
-        
-        // --- OVERLOADED ---
-        case STATE_OVERLOADED:
-            if (session_pct < 50) { next = STATE_CELEBRATION; }  // Token reset!
-            break;
-        
-        // --- ERROR ---
-        case STATE_ERROR:
-            if (activity != ACTIVITY_ERROR && in_state_ms > 5000) { next = STATE_IDLE; }
-            break;
-            
-        // --- RATE_LIMITED ---
-        case STATE_RATE_LIMITED:
-            if (activity != ACTIVITY_RATE_LIMIT && in_state_ms > 5000) { next = STATE_IDLE; }
-            break;
-
-        // --- LOGIN_REQUIRED ---
-        case STATE_LOGIN_REQUIRED:
-            if (activity != ACTIVITY_LOGIN_REQUIRED && in_state_ms > 5000) { next = STATE_IDLE; }
-            break;
-
-        // --- SLEEPING ---
-        case STATE_SLEEPING:
-            if (activity != ACTIVITY_IDLE || Accounts::hidden_activity() != ACTIVITY_IDLE) { next = STATE_YAWNING; }
-            if (wifi == APP_WIFI_FAILED) { next = STATE_WIFI_FAILED; }
-            
-            // Deep sleep text after 10 minutes (600000 ms)
-            if (in_state_ms > 600000) {
-                DisplayEngine::set_focus_mode(true, "...");
-            }
-            break;
-        
-        // --- YAWNING ---
-        case STATE_YAWNING:
-            // Yawn animation plays once, then transitions
-            if (in_state_ms > YAWN_DURATION_MS) {
-                if (activity != ACTIVITY_IDLE || Accounts::hidden_activity() != ACTIVITY_IDLE) {
-                    next = STATE_IDLE;  // Wake up!
-                } else {
-                    next = STATE_SLEEPING;
-                }
-            }
-            break;
-        
-        // --- CELEBRATION ---
-        case STATE_CELEBRATION:
-            if (in_state_ms > 5000) { next = STATE_HAPPY; }
-            break;
-        
-        // --- HAPPY ---
-        case STATE_HAPPY:
-            if (in_state_ms > 5000) {
-                // Coming from a weekly token reset is worth a guaranteed
-                // victory lap instead of leaving ANIM_COOL to a 1-in-1200
-                // dice roll that only fires while idle with tokens to spare.
-                next = (g_app_data.previous_state == STATE_CELEBRATION) ? STATE_COOL : STATE_IDLE;
-            }
-            if (activity == ACTIVITY_THINKING) { next = STATE_THINKING; }
-            break;
-        
-        // --- LOVE ---
-        case STATE_LOVE:
-            if (in_state_ms > 3000) { next = STATE_IDLE; }
-            break;
-        
-        // --- COOL ---
-        case STATE_COOL:
-            if (in_state_ms > 8000) { next = STATE_IDLE; }
-            if (activity != ACTIVITY_IDLE) { next = STATE_IDLE; }
-            break;
-        
-        default:
-            next = STATE_IDLE;
-            break;
-    }
-    
-    // A touch woke the device: back to idle (the idle timer restarts, so it
-    // sleeps again only after IDLE_TIMEOUT_MS). A pending WiFi failure wins.
-    if (_wake_requested) {
-        _wake_requested = false;
-        if ((_current_state == STATE_SLEEPING || _current_state == STATE_YAWNING) &&
-            (next == _current_state || next == STATE_YAWNING)) {
-            next = STATE_IDLE;
-        }
-    }
-
-    // Reset idle counter when not idle
-    if (_current_state != STATE_IDLE) {
-        _idle_counter_ms = 0;
-    }
-    
-    // Apply transition if state changed
-    if (next != _current_state) {
-        _apply_state(next);
+    if (r.changed) {
+        _apply_state(r.next, now);
         return true;
     }
-    
     return false;
 }
 
+// Evaluates the transitions, then publishes: a transition changes what the screen shows.
+static bool _evaluate(uint32_t now) {
+    const bool changed = _evaluate_rules(now);
+    _line.tick(now);
+    _publish();
+    return changed;
+}
+
+bool StateMachine::evaluate() { return _evaluate(millis()); }
+
 void StateMachine::force_state(app_state_t new_state) {
-    _apply_state(new_state);
+    _apply_state(new_state, millis());
+    _publish();
 }
 
 app_state_t StateMachine::get_state() {
-    return _current_state;
+    return _st.current;
 }
 
 const char* StateMachine::state_name(app_state_t state) {
@@ -541,28 +295,275 @@ const char* StateMachine::state_name(app_state_t state) {
     return "UNKNOWN";
 }
 
-void StateMachine::enter_debug_state(app_state_t state) {
+static void _enter_debug_state(app_state_t state, uint32_t now) {
     _debug_override = true;
-    force_state(state);
+    _apply_state(state, now);
     // force_state()/_apply_state() no-ops if `state` is already current —
     // re-apply chrome unconditionally so re-selecting the on-screen
     // expression still (re)engages the debug "just the mascot" look.
-    _apply_display_chrome(_current_state);
+    _apply_display_chrome(_st.current);
+    _publish();
 }
+
+void StateMachine::enter_debug_state(app_state_t state) { _enter_debug_state(state, millis()); }
 
 void StateMachine::exit_debug_override() {
     _debug_override = false;
-    _apply_display_chrome(_current_state);
+    _apply_display_chrome(_st.current);
+    _publish();
 }
 
 bool StateMachine::is_debug_override() {
     return _debug_override;
 }
 
-void StateMachine::request_wake() {
-    _wake_requested = true;
-}
-
 void StateMachine::on_account_swap() {
     _swap_requested = true;
+}
+
+void StateMachine::on_account_reading(uint8_t index, bool displayed, account_t &a,
+                                      uint8_t prev_session_pct, uint8_t prev_weekly_pct, bool has_err) {
+    if (!has_err) {
+        strncpy(a.err, transition_missing_error(index == 0, a.valid, a.stale), sizeof(a.err) - 1);
+        a.err[sizeof(a.err) - 1] = '\0';
+    }
+    a.activity = transition_reading_activity(a.activity, a.err);
+    if (transition_weekly_reset_seen(displayed, prev_session_pct, a.session_pct, prev_weekly_pct, a.weekly_pct)) {
+        D.weekly_reset = true;
+    }
+}
+
+void StateMachine::on_link_failure(const char *message, bool usage_invalid) {
+    if (usage_invalid) D.tokens.valid = false;
+    if (message) {
+        strncpy(D.last_error, message, sizeof(D.last_error) - 1);
+        D.last_error[sizeof(D.last_error) - 1] = '\0';
+    }
+    D.activity = ACTIVITY_ERROR;
+    _publish();
+}
+
+// --- Inbox: post from any task, apply in the logic task's tick ---
+
+static void _copy_str(char *dst, size_t n, const char *src) {
+    strncpy(dst, src, n - 1);
+    dst[n - 1] = '\0';
+}
+
+// Writes one parsed account's raw readings into its slot. Fields the payload omits keep
+// their last value. What the reading means (Activity for an error code, Celebration on a
+// Weekly window reset) is on_account_reading().
+static void _apply_account(uint8_t index, const status_account_t &p) {
+    account_t &a = Accounts::slot(index);
+    const uint8_t prev_session = a.session_pct, prev_weekly = a.weekly_pct;
+
+    if (p.has_s) a.session_pct = p.s;
+    if (p.has_sr) a.session_reset_min = p.sr;
+    if (p.has_w) a.weekly_pct = p.w;
+    if (p.has_wr) a.weekly_reset_min = p.wr;
+    if (p.has_ok) a.valid = p.ok;
+    if (p.has_st) a.stale = p.st;
+    if (p.has_lbl) _copy_str(a.label, sizeof(a.label), p.lbl);
+
+    a.err[0] = '\0';
+    if (p.has_err) _copy_str(a.err, sizeof(a.err), p.err);
+
+    // Usage-source health. Absent from old daemons: the slot keeps "" and
+    // nothing about the display changes.
+    if (p.has_pi) a.poll_sec = p.pi;
+    if (p.has_hs) _copy_str(a.hs, sizeof(a.hs), p.hs);
+
+    a.activity = p.act;
+    StateMachine::on_account_reading(index, index == Accounts::displayed(), a, prev_session, prev_weekly, p.has_err);
+}
+
+// Copies the displayed Account's slot into the machine's own data (tokens, activity, error): the
+// state machine, the mascot and the gauges stay single-instance. 'det' belongs to account 1 and
+// is cleared when account 2 is displayed. Logic task only (the Accounts lock is taken inside).
+static void _bind_displayed() {
+    Accounts::Guard g;
+    const account_t &a = Accounts::slot(Accounts::displayed());
+    token_data_t &t = D.tokens;
+    t.session_pct       = a.session_pct;
+    t.session_reset_min = a.session_reset_min;
+    t.weekly_pct        = a.weekly_pct;
+    t.weekly_reset_min  = a.weekly_reset_min;
+    t.valid             = a.valid;
+    // A down source has no fresh reading: keep the last one, dimmed and "~"-marked.
+    t.stale             = a.stale || health_forces_stale(a.hs);
+    D.activity = a.activity;
+    _copy_str(D.last_error, sizeof(D.last_error), a.err);
+    if (Accounts::displayed() != 0) D.activity_detail[0] = '\0';
+}
+
+static bool _is_login_error(const char *err) {
+    return strcmp(err, "token_expired") == 0 || strcmp(err, "no_token") == 0;
+}
+
+// What the displayed Account's data shows on the Notification line, as the NOTICE priority. Nothing
+// to say clears it, so the narration or the Detail underneath shows again.
+static void _refresh_notice(uint32_t now) {
+    Accounts::Guard g;
+    const token_data_t &t = D.tokens;
+    const account_t &a = Accounts::slot(Accounts::displayed());
+    const health_notice_t hn = health_notice(a.hs, D.last_error);
+    const char *text = "";
+    char buf[40];
+
+    if (!t.valid && _is_login_error(D.last_error)) {
+        text = I18n::tr(S_LOGIN_0);
+    } else if (hn == HN_TOKEN_EXPIRED) {
+        text = I18n::tr(S_SRC_TOKEN);
+    } else if (hn == HN_RATE_LIMITED) {
+        const uint32_t mins = health_retry_minutes(a.poll_sec);
+        if (mins) snprintf(buf, sizeof(buf), I18n::tr(S_SRC_RATE), (unsigned)mins);
+        else      snprintf(buf, sizeof(buf), "%s", I18n::tr(S_SRC_RATE_SOON));
+        text = buf;
+    } else if (hn == HN_DOWN) {
+        text = I18n::tr(S_SRC_DOWN);
+    } else if (!t.valid && !t.stale) {
+        text = I18n::tr(S_AUTH_FAILED);
+    } else if (t.stale) {
+        text = I18n::tr(S_DATA_STALE);
+    } else if (hn == HN_DEGRADED) {
+        text = I18n::tr(S_SRC_DEGRADED);   // small marker: fallback source
+    }
+    _line.set(NOTIF_NOTICE, text, now);
+}
+
+// Feeds the usage numbers of the bound Account into the snapshot (what the display shows as gauge,
+// percentage, countdown and weekly readout), and the notice. A reading has arrived from here on.
+static void _publish_usage(uint32_t now) {
+    const token_data_t &t = D.tokens;
+    _view.has_reading = true;
+    _view.session.known = true;
+    _view.session.used_pct = t.session_pct;
+    _view.session.reset_sec = t.session_reset_min * 60u;
+    _view.session.level = usage_level(t.session_pct, t.warning_pct, t.low_pct);
+    _view.weekly.known = true;
+    _view.weekly.used_pct = t.weekly_pct;
+    _view.weekly.reset_sec = t.weekly_reset_min * 60u;
+    _view.weekly.level = usage_level(t.weekly_pct, t.warning_pct, t.low_pct);
+    _view.stale = t.stale;
+    _refresh_notice(now);
+}
+
+// Applies one parsed Status payload (logic task). This is what the API client used to do
+// field by field on its own task.
+static void _apply_status(const status_payload_t &sp, uint32_t now) {
+    // The Accounts lock covers the slot writes, the bind and the usage/notice step as one
+    // consistent step (it is recursive: the helpers take it too). It is released before the
+    // serial log, so a slow UART never holds it.
+    {
+        Accounts::Guard accounts_guard;
+        Accounts::set_count(sp.has_a2 ? 2 : 1);
+        _apply_account(0, sp.account[0]);
+        if (sp.has_a2) _apply_account(1, sp.account[1]);
+
+        if (sp.account[0].has_pi) D.tokens.poll_interval_sec = sp.account[0].pi;
+
+        // GUI-configurable usage-% thresholds (Settings page). Omitted entirely by payloads
+        // that don't set them (e.g. the CLI): the field keeps whatever it was (config.h's
+        // TOKEN_*_PCT on first boot).
+        if (sp.has_twp) D.tokens.warning_pct = sp.twp;
+        if (sp.has_tlp) D.tokens.low_pct = sp.tlp;
+        if (sp.has_tcp) D.tokens.critical_pct = sp.tcp;
+
+        if (sp.has_src) _copy_str(D.tokens.source, sizeof(D.tokens.source), sp.src);
+        else            strcpy(D.tokens.source, "api");
+
+        // 'lang': UI language. Omitted payloads (e.g. from the CLI) leave the current value
+        // untouched: a single dropped or malformed packet must not flip the language back.
+        if (sp.has_lang) I18n::set_lang(sp.lang);
+
+        if (sp.has_det) _copy_str(D.activity_detail, sizeof(D.activity_detail), sp.det);
+        else            D.activity_detail[0] = '\0';
+
+        // Rebind the displayed account (tokens, activity, error), then show it.
+        Accounts::set_link_ok(true);
+        _bind_displayed();
+        _line.clear(NOTIF_LINK);    // the Daemon answered: a link message is over
+        _publish_usage(now);
+    }
+
+    D.tokens.fresh = true;
+    D.last_api_update_ms = now;
+
+    LOG_API("Status: 5h=%d%% (reset %luh %02lum), 7d=%d%%",
+            D.tokens.session_pct,
+            (unsigned long)(D.tokens.session_reset_min / 60), (unsigned long)(D.tokens.session_reset_min % 60),
+            D.tokens.weekly_pct);
+}
+
+bool StateMachine::post(const event_t &e) { return _inbox.post(e); }
+
+Inbox &StateMachine::inbox() { return _inbox; }
+
+NotificationLine &StateMachine::line() { return _line; }
+const char *StateMachine::activity_detail() { return D.activity_detail; }
+activity_t StateMachine::activity() { return (activity_t)_activity_pub; }
+machine_data_t &StateMachine::test_data() { return D; }
+
+void StateMachine::show_focus_text(const char *text) {
+    _set_focus(true, text);
+    _publish();
+}
+
+void StateMachine::apply_pending(uint32_t now_ms) {
+    // The event is a local copy: the inbox lock is not held while it is applied.
+    event_t e;
+    while (_inbox.take(e)) {
+        switch (e.kind) {
+            case EVENT_STATUS:
+                _apply_status(e.status, now_ms);
+                break;
+            case EVENT_LINK_FAILURE:
+                if (e.link.mark_error) {
+                    on_link_failure(e.link.message_id >= 0 ? I18n::tr((i18n_id_t)e.link.message_id) : nullptr,
+                                    e.link.usage_invalid);
+                }
+                // Without a live daemon nobody is "working" (Accounts::set_link_ok).
+                Accounts::set_link_ok(false);
+                break;
+            case EVENT_WIFI:
+                D.wifi_status = e.wifi;
+                break;
+            case EVENT_WAKE:
+                _wake_requested = true;
+                break;
+            case EVENT_NOTIFY:
+                _line.set(e.notify.prio,
+                          e.notify.text_id >= 0 ? I18n::tr((i18n_id_t)e.notify.text_id) : e.notify.text,
+                          now_ms, e.notify.duration_ms);
+                break;
+            case EVENT_SWIPE:
+                // Left and right both pick "the other Account": at most two exist. The
+                // Displayed account is not persisted (ADR 0003); boot shows account 1.
+                if (Accounts::select(1 - Accounts::displayed())) {
+                    // Takes effect on the screen at once once the daemon link is up.
+                    if (Accounts::link_ok()) {
+                        _bind_displayed();
+                        _publish_usage(now_ms);
+                    }
+                    on_account_swap();
+                }
+                break;
+            case EVENT_DEBUG:
+                // Control-panel debug override: force any single state on screen (the
+                // payload's readings were applied above, this only controls what the
+                // machine and display show). "auto" hands control back.
+                if (e.debug.force == FORCE_AUTO) exit_debug_override();
+                else                              _enter_debug_state(e.debug.state, now_ms);
+                break;
+            default:
+                break;
+        }
+    }
+    _line.tick(now_ms);
+    _publish();
+}
+
+bool StateMachine::tick(uint32_t now_ms) {
+    apply_pending(now_ms);
+    return _evaluate(now_ms);
 }

@@ -11,6 +11,7 @@
 #define pgm_read_byte(addr) (*(const uint8_t *)(addr))
 
 uint32_t millis();                 // test-controlled clock (see host_stubs.cpp)
+uint32_t esp_random();             // test-controlled random source (see state_stubs.cpp)
 inline void delay(uint32_t) {}
 
 template <typename A, typename B> inline typename std::common_type<A, B>::type min(A a, B b) { return a < b ? a : b; }

@@ -2,28 +2,8 @@
 #include "../config/config.h"
 
 // =============================================================
-// App State — Global data + state-animation mapping
+// App State — state-animation mapping
 // =============================================================
-
-// Global shared application data
-// NOTE: positional (not designated) initialization — this project's GCC 8.4
-// (riscv32-esp toolchain) mis-parses designated initializers in C++ mode
-// when a member is itself a nested aggregate (like `tokens` below).
-app_data_t g_app_data = {
-    STATE_BOOT,             // current_state
-    STATE_BOOT,             // previous_state
-    APP_WIFI_OFF,           // wifi_status
-    ACTIVITY_IDLE,          // activity
-    { 0, 0, 0, 0, 60, false, false, false, "",
-      TOKEN_WARNING_PCT, TOKEN_LOW_PCT, TOKEN_CRITICAL_PCT }, // tokens
-    0,                      // last_activity_ms
-    0,                      // last_api_update_ms
-    true,                   // first_message_today
-    false,                  // weekly_reset
-    "",                     // last_error
-    "",                     // activity_detail
-    "en"                    // lang
-};
 
 // State → Animation mapping table
 static const state_anim_map_t _state_map[STATE_COUNT] = {

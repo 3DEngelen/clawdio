@@ -1,38 +1,18 @@
 // Host stand-ins for the firmware pieces the display code links against but a
-// layout render does not need for real: clock, Accounts (no FreeRTOS lock),
-// sprite allocation, the shared app data, and a libm-independent atan2f.
+// layout render does not need for real: clock, sprite allocation and a libm-independent atan2f.
 #include "Arduino.h"
 #include "host_stubs.h"
 #include "../../src/state/app_state.h"
-#include "../../src/state/accounts.h"
 #include "../../src/utils/sprite_alloc.h"
 #include "../../src/config/config.h"
 
 #include <stdlib.h>
 
 HostSerial Serial;
-app_data_t g_app_data;
 
 static uint32_t g_now = 0;
 uint32_t millis() { return g_now; }
 void Host::set_millis(uint32_t ms) { g_now = ms; }
-
-// --- Accounts ---
-static account_t g_slots[ACCOUNT_MAX];
-static uint8_t g_count = 1, g_displayed = 0;
-static bool g_attention = false;
-
-void Host::set_accounts(uint8_t count, uint8_t displayed, const char *label, bool hidden_attention) {
-    g_count = count; g_displayed = displayed; g_attention = hidden_attention;
-    strncpy(g_slots[displayed].label, label, ACCOUNT_LABEL_LEN);
-    g_slots[displayed].label[ACCOUNT_LABEL_LEN] = '\0';
-}
-void Accounts::lock() {}
-void Accounts::unlock() {}
-account_t &Accounts::slot(uint8_t i) { return g_slots[i]; }
-uint8_t Accounts::count() { return g_count; }
-uint8_t Accounts::displayed() { return g_displayed; }
-bool Accounts::hidden_needs_attention() { return g_attention; }
 
 // --- SpriteAlloc ---
 size_t SpriteAlloc::frame_bytes() { return SPRITE_FRAME_BYTES; }

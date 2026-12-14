@@ -12,6 +12,6 @@ namespace ApiClient {
     void reset_discovery();
     
     // Fetch status from API endpoint
-    // Returns true if successful and updates g_app_data
+    // Returns true if successful and posts the Status payload to the state machine
     bool fetch_status();
 }

@@ -13,7 +13,6 @@
 #include "hero_layout.h"
 #include "round_layout.h"
 #include "header_strip.h"
-#include "../state/accounts.h"
 
 // The layout module of this Board, named by BOARD_LAYOUT in its board_layout.h. Every layout
 // has the same interface, so nothing below knows which Board it is compiled for.
@@ -36,23 +35,23 @@ static uint16_t *_sprite_back  = nullptr;
 static volatile bool _sprite_ready = false;
 
 // --- Cached UI state ---
+static void update_gauge(float percentage);
+static void update_notification(const char *text);
+static void set_focus_mode(bool enable, const char *status_text);
+static void set_gauge_mode(uint8_t mode);
+
 static float    _gauge_pct = 0.0f;
 // What the layout draws, as numbers and flags (view_model.h); layouts format them, nothing
 // parses text back. Before the first reading it holds the placeholder the baseline renders
 // record: used 0 drawn as a number (a deliberate later change, see docs/architecture.md).
-static display_view_t _view = {
-    { true, 0, 0, USAGE_OK },   // session
-    { true, 0, 0, USAGE_OK },   // weekly
-    false,                      // stale
-    "", "",                     // notification, detail
-    { 1, 0, "", HDOT_OFF },     // header snapshot
-};
+static display_view_t _view = display_view_initial();
 // The level the gauge arc is drawn in: always _view.session.level after update_tokens(). Before the
 // first reading the hero gauge is empty (0% left), which has always drawn as 100% used = red
 // while the number placeholder reads green; kept as is, the baseline renders must not change.
 static usage_level_t _gauge_level = Layout::placeholder_gauge_level();
 static bool     _reset_known = false;               // false until the first reading: no countdown drawn
 static uint8_t  _wifi_status = 0;
+static uint8_t  _seen_gauge_seq = 0;                // the snapshot's gauge mode requests already applied
 
 // Backlight control
 static uint8_t _target_brightness = 255;
@@ -106,38 +105,34 @@ static void _render_timer()        { Layout::draw(LAYER_TIMER, _frame()); }
 static void _render_weekly_badge() { Layout::draw(LAYER_WEEKLY_BADGE, _frame()); }
 static void _render_header()       { Layout::draw(LAYER_HEADER, _frame()); }
 
-// Follow the account model: a change in count or displayed account re-lays
-// out and clears the whole screen (no leftovers from the other account);
-// label and pulse changes only repaint the strip. Display task only.
-// Does nothing for a layout without a strip: Accounts is never touched there.
-static void _sync_header() {
+// Follow the account model from the snapshot: a change in count or displayed account re-lays
+// out and clears the whole screen (no leftovers from the other account); label and pulse changes
+// only repaint the strip. Does nothing for a layout without a strip. The snapshot was filled by
+// the state machine (under the Accounts lock, in the logic task): the display task takes no lock.
+static bool _attention = false;   // the other Account needs attention: the dot pulses while it does
+
+static void _sync_header_from(const header_view_t &sv) {
     if (!Layout::has_header_strip()) return;
-    // The one place the Accounts lock is taken for the strip: copy into the view model
-    // here (display task, from update()); the layout only reads the snapshot.
     header_view_t &hv = _view.header;
-    uint8_t count, disp;
-    char label[ACCOUNT_LABEL_LEN + 1];
-    bool attention;
-    {
-        Accounts::Guard guard;  // slot labels are rewritten by the poll task
-        count = Accounts::count();
-        disp  = Accounts::displayed();
-        header_label(label, sizeof(label), Accounts::slot(disp).label, disp);
-        attention = Accounts::hidden_needs_attention();
-    }
-    if (count != hv.account_count || disp != hv.displayed) {
-        hv.account_count = count;
-        hv.displayed = disp;
-        _content_dy = Layout::content_dy(count);
+    _attention = sv.hidden_attention;
+    if (sv.account_count != hv.account_count || sv.displayed != hv.displayed) {
+        hv.account_count = sv.account_count;
+        hv.displayed = sv.displayed;
+        _content_dy = Layout::content_dy(sv.account_count);
         DisplayEngine::mark_dirty(LAYER_BACKGROUND);
     }
 
-    if (strcmp(label, hv.label) != 0) {
-        memcpy(hv.label, label, sizeof(hv.label));
+    if (strcmp(sv.label, hv.label) != 0) {
+        memcpy(hv.label, sv.label, sizeof(hv.label));
         DisplayEngine::mark_dirty(LAYER_HEADER);
     }
+}
 
-    const header_dot_t dot = header_hidden_dot(attention, millis());
+// The pulse follows the clock, so it is recomputed every frame (display task, from update()).
+static void _sync_header_dot() {
+    if (!Layout::has_header_strip()) return;
+    header_view_t &hv = _view.header;
+    const header_dot_t dot = header_hidden_dot(_attention, millis());
     if (dot != hv.hidden_dot) {
         hv.hidden_dot = dot;
         DisplayEngine::mark_dirty(LAYER_HEADER);
@@ -287,7 +282,7 @@ void DisplayEngine::redraw_all() {
 }
 
 void DisplayEngine::update() {
-    _sync_header();
+    _sync_header_dot();
     if (GaugeRenderer::tick()) {
         mark_dirty(LAYER_GAUGE);
     }
@@ -303,9 +298,9 @@ void DisplayEngine::update() {
     }
 }
 
-void DisplayEngine::set_gauge_mode(uint8_t mode) {
+static void set_gauge_mode(uint8_t mode) {
     GaugeRenderer::set_mode((GaugeRenderer::gauge_mode_t)mode);
-    mark_dirty(LAYER_GAUGE);
+    DisplayEngine::mark_dirty(LAYER_GAUGE);
 }
 
 void DisplayEngine::update_sprite(const uint16_t *frame_data) {
@@ -322,95 +317,115 @@ void DisplayEngine::update_sprite(const uint16_t *frame_data) {
     mark_dirty(LAYER_MASCOT);
 }
 
-void DisplayEngine::update_tokens(const token_data_t &tokens) {
-    update_gauge(Layout::gauge_fill(tokens.session_pct));
+// The usage numbers of a snapshot (levels already computed by the state machine from the same
+// thresholds the engine used to apply itself).
+static void _apply_usage(const display_view_t &v) {
+    update_gauge(Layout::gauge_fill(v.session.used_pct));
 
-    const usage_level_t session_level = usage_level(tokens.session_pct, tokens.warning_pct, tokens.low_pct);
-    const usage_level_t weekly_level  = usage_level(tokens.weekly_pct,  tokens.warning_pct, tokens.low_pct);
+    const usage_level_t session_level = v.session.level;
+    const usage_level_t weekly_level  = v.weekly.level;
     _view.session.level = session_level;
     if (session_level != _gauge_level) {
         _gauge_level = session_level;
-        mark_dirty(LAYER_GAUGE);
+        DisplayEngine::mark_dirty(LAYER_GAUGE);
     }
 
-    if (tokens.session_pct != _view.session.used_pct || tokens.stale != _view.stale) {
-        _view.session.used_pct = tokens.session_pct;
-        mark_dirty(LAYER_PERCENTAGE);
+    if (v.session.used_pct != _view.session.used_pct || v.stale != _view.stale) {
+        _view.session.used_pct = v.session.used_pct;
+        DisplayEngine::mark_dirty(LAYER_PERCENTAGE);
     }
 
-    if (!_reset_known || tokens.session_reset_min * 60u != _view.session.reset_sec) {
+    if (!_reset_known || v.session.reset_sec != _view.session.reset_sec) {
         _reset_known = true;
-        _view.session.reset_sec = tokens.session_reset_min * 60u;
-        mark_dirty(LAYER_TIMER);
+        _view.session.reset_sec = v.session.reset_sec;
+        DisplayEngine::mark_dirty(LAYER_TIMER);
     }
 
     // Some layouts' weekly readout also shows the stale mark and the reset time.
-    if (tokens.weekly_pct != _view.weekly.used_pct || weekly_level != _view.weekly.level ||
+    if (v.weekly.used_pct != _view.weekly.used_pct || weekly_level != _view.weekly.level ||
         (Layout::weekly_shows_reset() &&
-         (tokens.stale != _view.stale || tokens.weekly_reset_min * 60u != _view.weekly.reset_sec))) {
-        _view.weekly.used_pct = tokens.weekly_pct;
-        _view.weekly.reset_sec = tokens.weekly_reset_min * 60u;
+         (v.stale != _view.stale || v.weekly.reset_sec != _view.weekly.reset_sec))) {
+        _view.weekly.used_pct = v.weekly.used_pct;
+        _view.weekly.reset_sec = v.weekly.reset_sec;
         _view.weekly.level = weekly_level;
-        mark_dirty(LAYER_WEEKLY_BADGE);
+        DisplayEngine::mark_dirty(LAYER_WEEKLY_BADGE);
     }
-    _view.stale = tokens.stale;
+    _view.stale = v.stale;
 }
 
-void DisplayEngine::update_gauge(float percentage) {
+static void update_gauge(float percentage) {
     if (percentage != _gauge_pct) {
         _gauge_pct = percentage;
-        mark_dirty(LAYER_GAUGE);
+        DisplayEngine::mark_dirty(LAYER_GAUGE);
     }
 }
 
-void DisplayEngine::update_wifi_icon(uint8_t status) {
+static void update_wifi_icon(uint8_t status) {
     if (status != _wifi_status) {
         _wifi_status = status;
-        mark_dirty(LAYER_WIFI_ICON);
+        DisplayEngine::mark_dirty(LAYER_WIFI_ICON);
     }
 }
 
-void DisplayEngine::update_notification(const char *text) {
+static void update_notification(const char *text) {
     if (strcmp(_view.notification, text) != 0) {
         strncpy(_view.notification, text, sizeof(_view.notification) - 1);
         _view.notification[sizeof(_view.notification) - 1] = '\0';
-        mark_dirty(LAYER_NOTIFICATION);
+        DisplayEngine::mark_dirty(LAYER_NOTIFICATION);
     }
 }
 
-void DisplayEngine::set_focus_mode(bool enable, const char* status_text) {
+static void set_focus_mode(bool enable, const char *status_text) {
     if (_focus_mode != enable) {
         _focus_mode = enable;
         // Force redraw of everything since layout changes
-        redraw_all();
+        DisplayEngine::redraw_all();
         // The mascot moves horizontally (and the strip appears/disappears) on
         // boards whose focus layout differs: clear so nothing is left behind.
-        if (Layout::focus_clears_background()) mark_dirty(LAYER_BACKGROUND);
+        if (Layout::focus_clears_background()) DisplayEngine::mark_dirty(LAYER_BACKGROUND);
     }
     
     if (enable && status_text != nullptr) {
         if (strcmp(_focus_text, status_text) != 0) {
             strncpy(_focus_text, status_text, sizeof(_focus_text) - 1);
             _focus_text[sizeof(_focus_text) - 1] = '\0';
-            mark_dirty(LAYER_NOTIFICATION);
+            DisplayEngine::mark_dirty(LAYER_NOTIFICATION);
         }
     }
 }
 
-void DisplayEngine::set_usage_visible(bool visible) {
+static void set_usage_visible(bool visible) {
     if (_usage_visible != visible) {
         _usage_visible = visible;
-        mark_dirty(LAYER_PERCENTAGE);
+        DisplayEngine::mark_dirty(LAYER_PERCENTAGE);
     }
 }
 
-// Only sets the target: update() (display task) fades towards it. Writing the
-// backlight here too made it jump to the target and then back to the old level
-// before the fade, and called the panel from the logic task.
-void DisplayEngine::set_brightness(uint8_t brightness) {
+// Only sets the target: update() (display task) fades towards it. The panel is only ever
+// called from the display task.
+static void set_brightness(uint8_t brightness) {
     _target_brightness = brightness;
+}
+
+void DisplayEngine::apply(const display_view_t &v) {
+    _sync_header_from(v.header);
+    if (v.has_reading) _apply_usage(v);
+    update_wifi_icon(v.wifi);
+    update_notification(v.notification);
+    set_focus_mode(v.focus, v.focus_text);
+    set_usage_visible(v.usage_visible);
+    // A gauge mode request restarts that mode's animation even when the mode is the same.
+    if (v.gauge_seq != _seen_gauge_seq) {
+        _seen_gauge_seq = v.gauge_seq;
+        set_gauge_mode(v.gauge_mode);
+    }
+    set_brightness(v.brightness);
 }
 
 bool DisplayEngine::is_focus_mode() {
     return _focus_mode;
+}
+
+uint8_t DisplayEngine::account_count() {
+    return _view.header.account_count;
 }
