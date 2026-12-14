@@ -162,27 +162,43 @@ struct hero_layout_t {
     int16_t msg_y, msg_clear_y, msg_clear_h, divider_y;
     int16_t msg_x, msg_clear_x, msg_clear_w;
     int16_t msg_wrap_w;   // 0 = one centred line, else word-wrap to this width
+    int16_t focus_clear_half_w, focus_clear_h;   // Focus mode text clear rect: FOCUS_TEXT_CENTER_X +- half_w
 };
 
+// One account: the message line is one centred line across the full width (nothing to wrap).
+#define HERO_MSG_CLEAR_X     0
+#define HERO_MSG_WRAP_W      0     // 0 = no wrap
+// Focus mode status line: clear rect around FOCUS_TEXT_CENTER_X, at FOCUS_NOTIF_Y.
+#define HERO_FOCUS_CLEAR_HALF_W 100
+#define HERO_FOCUS_CLEAR_H   20
+
+// C++11 has no designated initialisers, so every value carries its field name in a comment
+// and the macro that supplies a "none" (0) is named: reordering the struct then shows up as a
+// comment that no longer matches its field.
 static const hero_layout_t HERO_ONE = {
-    HERO_ARC_CY, HERO_PCT_Y, HERO_LEFT_Y, HERO_LABEL_Y, HERO_RESET_Y, HERO_TIMER_CLEAR_Y, HERO_TIMER_CLEAR_H,
-    HERO_WEEK_LABEL_X, HERO_WEEK_LABEL_Y, HERO_WEEK_RESET_X, HERO_WEEK_RESET_Y,
-    HERO_WEEK_LABEL_SCALE, HERO_WEEK_RESET_RIGHT != 0,
-    HERO_BAR_X, HERO_BAR_Y, HERO_BAR_W, HERO_BAR_H,
-    HERO_WEEK_CLEAR_X, HERO_WEEK_CLEAR_Y, HERO_WEEK_CLEAR_W, HERO_WEEK_CLEAR_H,
-    HERO_MSG_Y, HERO_MSG_CLEAR_Y, HERO_MSG_CLEAR_H, HERO_DIVIDER_Y,
-    HERO_MSG_CENTER_X, 0, SCREEN_WIDTH, 0,
+    HERO_ARC_CY, HERO_PCT_Y, HERO_LEFT_Y, HERO_LABEL_Y, HERO_RESET_Y,          // arc_cy, pct_y, left_y, label_y, reset_y
+    HERO_TIMER_CLEAR_Y, HERO_TIMER_CLEAR_H,                                    // timer_clear_y, timer_clear_h
+    HERO_WEEK_LABEL_X, HERO_WEEK_LABEL_Y, HERO_WEEK_RESET_X, HERO_WEEK_RESET_Y, // week_label_x/y, week_reset_x/y
+    HERO_WEEK_LABEL_SCALE, HERO_WEEK_RESET_RIGHT != 0,                         // week_label_scale, week_reset_right
+    HERO_BAR_X, HERO_BAR_Y, HERO_BAR_W, HERO_BAR_H,                            // bar_x, bar_y, bar_w, bar_h
+    HERO_WEEK_CLEAR_X, HERO_WEEK_CLEAR_Y, HERO_WEEK_CLEAR_W, HERO_WEEK_CLEAR_H, // week_clear_x/y/w/h
+    HERO_MSG_Y, HERO_MSG_CLEAR_Y, HERO_MSG_CLEAR_H, HERO_DIVIDER_Y,            // msg_y, msg_clear_y, msg_clear_h, divider_y
+    HERO_MSG_CENTER_X, HERO_MSG_CLEAR_X, SCREEN_WIDTH,                         // msg_x, msg_clear_x, msg_clear_w
+    HERO_MSG_WRAP_W,                                                           // msg_wrap_w
+    HERO_FOCUS_CLEAR_HALF_W, HERO_FOCUS_CLEAR_H,                               // focus_clear_half_w, focus_clear_h
 };
 
 static const hero_layout_t HERO_STRIP = {
-    HERO_STRIP_ARC_CY, HERO_STRIP_PCT_Y, HERO_STRIP_LEFT_Y, HERO_STRIP_LABEL_Y, HERO_STRIP_RESET_Y,
-    HERO_STRIP_TIMER_CLEAR_Y, HERO_STRIP_TIMER_CLEAR_H,
-    HERO_STRIP_WEEK_LABEL_X, HERO_STRIP_WEEK_LABEL_Y, HERO_STRIP_WEEK_RESET_X, HERO_STRIP_WEEK_RESET_Y,
-    HERO_STRIP_WEEK_LABEL_SCALE, HERO_STRIP_WEEK_RESET_RIGHT != 0,
-    HERO_STRIP_BAR_X, HERO_STRIP_BAR_Y, HERO_STRIP_BAR_W, HERO_STRIP_BAR_H,
-    HERO_STRIP_WEEK_CLEAR_X, HERO_STRIP_WEEK_CLEAR_Y, HERO_STRIP_WEEK_CLEAR_W, HERO_STRIP_WEEK_CLEAR_H,
-    HERO_STRIP_MSG_Y, HERO_STRIP_MSG_CLEAR_Y, HERO_STRIP_MSG_CLEAR_H, HERO_STRIP_DIVIDER_Y,
-    HERO_STRIP_MSG_X, HERO_STRIP_MSG_CLEAR_X, HERO_STRIP_MSG_CLEAR_W, HERO_STRIP_MSG_W,
+    HERO_STRIP_ARC_CY, HERO_STRIP_PCT_Y, HERO_STRIP_LEFT_Y, HERO_STRIP_LABEL_Y, HERO_STRIP_RESET_Y, // arc_cy .. reset_y
+    HERO_STRIP_TIMER_CLEAR_Y, HERO_STRIP_TIMER_CLEAR_H,                        // timer_clear_y, timer_clear_h
+    HERO_STRIP_WEEK_LABEL_X, HERO_STRIP_WEEK_LABEL_Y, HERO_STRIP_WEEK_RESET_X, HERO_STRIP_WEEK_RESET_Y, // week_label_x/y, week_reset_x/y
+    HERO_STRIP_WEEK_LABEL_SCALE, HERO_STRIP_WEEK_RESET_RIGHT != 0,             // week_label_scale, week_reset_right
+    HERO_STRIP_BAR_X, HERO_STRIP_BAR_Y, HERO_STRIP_BAR_W, HERO_STRIP_BAR_H,    // bar_x, bar_y, bar_w, bar_h
+    HERO_STRIP_WEEK_CLEAR_X, HERO_STRIP_WEEK_CLEAR_Y, HERO_STRIP_WEEK_CLEAR_W, HERO_STRIP_WEEK_CLEAR_H, // week_clear_x/y/w/h
+    HERO_STRIP_MSG_Y, HERO_STRIP_MSG_CLEAR_Y, HERO_STRIP_MSG_CLEAR_H, HERO_STRIP_DIVIDER_Y, // msg_y, msg_clear_y, msg_clear_h, divider_y
+    HERO_STRIP_MSG_X, HERO_STRIP_MSG_CLEAR_X, HERO_STRIP_MSG_CLEAR_W,          // msg_x, msg_clear_x, msg_clear_w
+    HERO_STRIP_MSG_W,                                                          // msg_wrap_w
+    HERO_FOCUS_CLEAR_HALF_W, HERO_FOCUS_CLEAR_H,                               // focus_clear_half_w, focus_clear_h
 };
 
 #define HEADER_CLEAR_X       24    // strip redraw leaves the WiFi icon (x 8..19) alone

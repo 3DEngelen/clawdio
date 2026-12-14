@@ -93,6 +93,36 @@ display_baseline_test() {
   for sc in $("$OUT/display_baseline_$board" --list | tr -d '\r'); do
     "$OUT/display_baseline_$board" "$sc" --golden "tests/golden/display/$board" "${flag[@]}" || rc=1
   done
+  # Dirty layers through the compositor, and the set of layers the layout paints.
+  "$OUT/display_baseline_$board" --dirty || rc=1
+  return $rc
+}
+
+# Arduino-ESP32 core 2.x builds firmware with -std=gnu++11 (the host tests use C++17).
+# Compile every display file the firmware builds, per Board, with the firmware's dialect
+# and warnings so C++14/17 never sneaks in. The include paths are the ones in
+# platformio.ini: the C3 gets assets/generated only (no core2 dir), so a hero-layout-only
+# include that escaped its HAS_HERO_LAYOUT guard fails here for the C3.
+firmware_dialect_compile() {
+  local board rc=0 extra f h tu
+  for board in c3 core2; do
+    if [ "$board" = core2 ]; then extra=(-I assets/generated/core2); else extra=(-I assets/generated); fi
+    local flags=(-std=gnu++11 -Wall -Wextra -c -include tests/host/shim/host_prelude.h
+      -I tests/host/shim -I "src/boards/$board" "${extra[@]}" -I src/display -DCLAWDIO_LANG_PT)
+    for f in display_engine hero_layout round_layout gauge_renderer; do
+      "$CXX" "${flags[@]}" "src/display/$f.cpp" -o "$OUT/dialect_${board}_$f.o" || { echo "gnu++11 failed: $board $f.cpp"; rc=1; }
+    done
+    for h in view_model layout_frame text_wrap usage_view header_strip layout_interface; do
+      [ -f "src/display/$h.h" ] || continue
+      tu="$OUT/dialect_${board}_$h.cpp"
+      printf '#include "%s.h"\n' "$h" > "$tu"
+      "$CXX" "${flags[@]}" "$tu" -o "$tu.o" || { echo "gnu++11 failed: $board $h.h"; rc=1; }
+    done
+    # board_layout.h is reached through config.h; include it directly as well.
+    tu="$OUT/dialect_${board}_board_layout.cpp"
+    printf '#include "board_layout.h"\n' > "$tu"
+    "$CXX" "${flags[@]}" "$tu" -o "$tu.o" || { echo "gnu++11 failed: $board board_layout.h"; rc=1; }
+  done
   return $rc
 }
 
@@ -107,6 +137,7 @@ step compositor_has_no_board_branches compositor_has_no_board_branches
 step html_escape_test host_test html_escape_test src/utils
 step i18n_core_test host_test i18n_core_test src/i18n
 step status_payload_test status_payload_test
+step firmware_dialect_compile firmware_dialect_compile
 step display_baseline_c3 display_baseline_test c3
 step display_baseline_core2 display_baseline_test core2
 step ascii_only_language_files ascii_only_language_files

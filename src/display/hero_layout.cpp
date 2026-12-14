@@ -149,7 +149,9 @@ static void _draw_wrapped(int16_t cx, int16_t y, int16_t max_w, const char *text
 // when it fits and scale 1 when not.
 static void _notification(const layout_frame_t &f) {
     if (f.focus) {
-        TextRenderer::clear_region(FOCUS_TEXT_CENTER_X - 100, FOCUS_NOTIF_Y, 200, 20);
+        const hero_layout_t &h = _geometry(*f.view);
+        TextRenderer::clear_region(FOCUS_TEXT_CENTER_X - h.focus_clear_half_w, FOCUS_NOTIF_Y,
+                                   2 * h.focus_clear_half_w, h.focus_clear_h);
         if (f.focus_text[0] == '\0') return;
         TextRenderer::draw_string(FOCUS_TEXT_CENTER_X, FOCUS_NOTIF_Y, f.focus_text, COLOR_WHITE, true, 2);
         return;

@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include "display_engine.h"   // display_layer_t
 #include "layout_frame.h"
+#include "layout_interface.h"
 
 // The layout interface the compositor calls through `namespace Layout = BOARD_LAYOUT;`
 // (round_layout.h has the same set for the C3).
@@ -38,3 +39,5 @@ namespace HeroLayout {
     // The compositor owns the clear before, the backlight fade and the hold after.
     void draw_boot_logo(uint16_t *stage);
 }
+
+LAYOUT_INTERFACE_CHECK(HeroLayout);

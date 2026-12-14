@@ -238,6 +238,10 @@ void DisplayEngine::render() {
     if (_dirty[LAYER_GAUGE]) {
         _render_gauge();
         _dirty[LAYER_GAUGE] = false;
+        // The ring repaints its black gap too, and the gap reaches into the timer rows (Core2
+        // "SESSION 5H" label), the C3 weekly badge and the ends of a long C3 notification:
+        // draw those again after every gauge redraw or the ring cuts them.
+        _dirty[LAYER_TIMER] = _dirty[LAYER_WEEKLY_BADGE] = _dirty[LAYER_NOTIFICATION] = true;
     }
     
     if (_dirty[LAYER_MASCOT]) {

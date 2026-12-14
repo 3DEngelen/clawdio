@@ -132,16 +132,19 @@ struct round_layout_t {
     uint8_t focus_notif_scale;
 };
 
+// Field names in comments: C++11 has no designated initialisers, so a reordered struct
+// shows up as a comment that no longer matches its field.
 static const round_layout_t ROUND_LAYOUT = {
-    TEXT_CENTER_X,
-    GAUGE_SESSION_CENTER_X, GAUGE_SESSION_CENTER_Y, GAUGE_SESSION_RADIUS_OUTER, GAUGE_SESSION_RADIUS_INNER,
-    GAUGE_SESSION_START_DEG, GAUGE_SESSION_SWEEP_DEG,
-    USAGE_TEXT_Y, PCT_TEXT_Y, USED_TEXT_Y,
-    PCT_CLEAR_HALF_W, PCT_CLEAR_H,
-    PCT_SCALE,
-    TIMER_TEXT_Y, TIMER_CLEAR_W, TIMER_CLEAR_H,
-    WEEKLY_BADGE_X, WEEKLY_BADGE_Y, WEEKLY_CLEAR_HALF_W, WEEKLY_CLEAR_H,
-    NOTIF_TEXT_Y, NOTIF_CLEAR_HALF_W, NOTIF_CLEAR_H,
-    FOCUS_TEXT_CENTER_X, FOCUS_NOTIF_Y, FOCUS_NOTIF_CLEAR_H,
-    FOCUS_NOTIF_SCALE,
+    TEXT_CENTER_X,                                                             // text_cx
+    GAUGE_SESSION_CENTER_X, GAUGE_SESSION_CENTER_Y,                            // arc_cx, arc_cy
+    GAUGE_SESSION_RADIUS_OUTER, GAUGE_SESSION_RADIUS_INNER,                    // arc_r_outer, arc_r_inner
+    GAUGE_SESSION_START_DEG, GAUGE_SESSION_SWEEP_DEG,                          // arc_start_deg, arc_sweep_deg
+    USAGE_TEXT_Y, PCT_TEXT_Y, USED_TEXT_Y,                                     // usage_y, pct_y, used_y
+    PCT_CLEAR_HALF_W, PCT_CLEAR_H,                                             // pct_clear_half_w, pct_clear_h
+    PCT_SCALE,                                                                 // pct_scale
+    TIMER_TEXT_Y, TIMER_CLEAR_W, TIMER_CLEAR_H,                                // timer_y, timer_clear_w, timer_clear_h
+    WEEKLY_BADGE_X, WEEKLY_BADGE_Y, WEEKLY_CLEAR_HALF_W, WEEKLY_CLEAR_H,       // weekly_x, weekly_y, weekly_clear_half_w, weekly_clear_h
+    NOTIF_TEXT_Y, NOTIF_CLEAR_HALF_W, NOTIF_CLEAR_H,                           // notif_y, notif_clear_half_w, notif_clear_h
+    FOCUS_TEXT_CENTER_X, FOCUS_NOTIF_Y, FOCUS_NOTIF_CLEAR_H,                   // focus_cx, focus_notif_y, focus_notif_clear_h
+    FOCUS_NOTIF_SCALE,                                                         // focus_notif_scale
 };

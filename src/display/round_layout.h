@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include "display_engine.h"   // display_layer_t
 #include "layout_frame.h"
+#include "layout_interface.h"
 
 namespace RoundLayout {
     // Layers handled here: GAUGE, PERCENTAGE, TIMER, WEEKLY_BADGE, NOTIFICATION.
@@ -34,3 +35,5 @@ namespace RoundLayout {
     // Draw the Anthrive boot logo with "by:" above it. `stage` is unused (flash data is never DMA'd).
     void draw_boot_logo(uint16_t *stage);
 }
+
+LAYOUT_INTERFACE_CHECK(RoundLayout);
