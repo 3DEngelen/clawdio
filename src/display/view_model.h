@@ -20,8 +20,7 @@
 //
 // The compositor (display_engine.cpp) keeps one of these and hands it to the Board layout
 // (Core2: hero_layout.cpp). Zero-initialised (`display_view_t v = {};`) means Unknown usage,
-// never 0%; the engine's own pre-reading placeholder is the documented exception recorded by
-// the baseline renders.
+// never 0%, and the engine starts from it: both layouts draw "--", an empty ring, no countdown.
 // =============================================================
 
 #include <stdint.h>
@@ -66,13 +65,13 @@ typedef struct {
     uint8_t             wifi;           // WiFi icon: 0 off, 1 connecting, 2 connected
 } display_view_t;
 
-// The view before any reading, and the initial published snapshot: the placeholder the baseline
-// renders record (used 0 drawn as a number, see docs/architecture.md), Focus mode off.
+// The view before any reading, and the initial published snapshot: Unknown usage (known == false,
+// ADR 0004), Focus mode off.
 static inline display_view_t display_view_initial() {
     display_view_t v;
     memset(&v, 0, sizeof(v));
-    v.session.known = true; v.session.level = USAGE_OK;
-    v.weekly.known = true;  v.weekly.level = USAGE_OK;
+    v.session.level = USAGE_OK;
+    v.weekly.level = USAGE_OK;
     v.header.account_count = 1;
     v.header.hidden_dot = HDOT_OFF;
     v.usage_visible = true;

@@ -13,7 +13,6 @@ typedef struct {
     bool          focus;          // Focus mode: only the notification layer draws (the focus text)
     const char   *focus_text;     // Focus mode status line ("" = none)
     bool          usage_visible;  // false hides the percentage block while an activity animates
-    bool          reset_known;    // false until the first reading: no countdown drawn
-    float         gauge_fill;     // 0..1 fill of the session arc (Layout::gauge_fill of the used share)
+    float         gauge_fill;     // 0..1 fill of the session arc (Layout::gauge_fill of the used share; ignored while session.known is false)
     usage_level_t gauge_level;    // colour level of the arc
 } layout_frame_t;

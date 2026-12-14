@@ -43,8 +43,16 @@ inline void usage_format_reset(char *out, size_t cap, uint32_t minutes) {
     else snprintf(out, cap, "%luh %02lum", (unsigned long)(minutes / 60), (unsigned long)(minutes % 60));
 }
 
+// Unknown usage (ADR 0004) is "--", never a number; otherwise as usage_format_pct.
+inline void usage_format_pct_known(char *out, size_t cap, bool known, int pct, bool stale);
+
 // "42%", or "~42%" when the reading is stale (old but reused). Clamped to 0..100.
 inline void usage_format_pct(char *out, size_t cap, int pct, bool stale) {
     if (cap == 0) return;
     snprintf(out, cap, "%s%d%%", stale ? "~" : "", usage_clamp_pct(pct));
+}
+
+inline void usage_format_pct_known(char *out, size_t cap, bool known, int pct, bool stale) {
+    if (!known) { if (cap) snprintf(out, cap, "--"); return; }
+    usage_format_pct(out, cap, pct, stale);
 }

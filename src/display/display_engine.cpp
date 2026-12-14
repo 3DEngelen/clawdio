@@ -42,14 +42,10 @@ static void set_gauge_mode(uint8_t mode);
 
 static float    _gauge_pct = 0.0f;
 // What the layout draws, as numbers and flags (view_model.h); layouts format them, nothing
-// parses text back. Before the first reading it holds the placeholder the baseline renders
-// record: used 0 drawn as a number (a deliberate later change, see docs/architecture.md).
+// parses text back. Before the first reading it is Unknown usage (known == false), drawn as "--".
 static display_view_t _view = display_view_initial();
-// The level the gauge arc is drawn in: always _view.session.level after update_tokens(). Before the
-// first reading the hero gauge is empty (0% left), which has always drawn as 100% used = red
-// while the number placeholder reads green; kept as is, the baseline renders must not change.
-static usage_level_t _gauge_level = Layout::placeholder_gauge_level();
-static bool     _reset_known = false;               // false until the first reading: no countdown drawn
+// The level the gauge arc is drawn in: always _view.session.level after _apply_usage().
+static usage_level_t _gauge_level = USAGE_OK;
 static uint8_t  _wifi_status = 0;
 static uint8_t  _seen_gauge_seq = 0;                // the snapshot's gauge mode requests already applied
 
@@ -78,7 +74,7 @@ static void _render_background() {
 
 // Everything the layout needs besides the view model (Focus mode, usage visibility, gauge fill).
 static layout_frame_t _frame() {
-    return { &_view, _focus_mode, _focus_text, _usage_visible, _reset_known, _gauge_pct, _gauge_level };
+    return { &_view, _focus_mode, _focus_text, _usage_visible, _gauge_pct, _gauge_level };
 }
 
 static void _render_gauge() { Layout::draw(LAYER_GAUGE, _frame()); }
@@ -320,6 +316,16 @@ void DisplayEngine::update_sprite(const uint16_t *frame_data) {
 // The usage numbers of a snapshot (levels already computed by the state machine from the same
 // thresholds the engine used to apply itself).
 static void _apply_usage(const display_view_t &v) {
+    // Unknown usage (ADR 0004) is its own state, not a number: the layouts read known.
+    const bool session_known_changed = v.session.known != _view.session.known;
+    const bool weekly_known_changed  = v.weekly.known != _view.weekly.known;
+    _view.session.known = v.session.known;
+    _view.weekly.known  = v.weekly.known;
+    if (session_known_changed) {
+        DisplayEngine::mark_dirty(LAYER_GAUGE);
+        DisplayEngine::mark_dirty(LAYER_TIMER);
+    }
+
     update_gauge(Layout::gauge_fill(v.session.used_pct));
 
     const usage_level_t session_level = v.session.level;
@@ -330,19 +336,18 @@ static void _apply_usage(const display_view_t &v) {
         DisplayEngine::mark_dirty(LAYER_GAUGE);
     }
 
-    if (v.session.used_pct != _view.session.used_pct || v.stale != _view.stale) {
+    if (session_known_changed || v.session.used_pct != _view.session.used_pct || v.stale != _view.stale) {
         _view.session.used_pct = v.session.used_pct;
         DisplayEngine::mark_dirty(LAYER_PERCENTAGE);
     }
 
-    if (!_reset_known || v.session.reset_sec != _view.session.reset_sec) {
-        _reset_known = true;
+    if (v.session.reset_sec != _view.session.reset_sec) {
         _view.session.reset_sec = v.session.reset_sec;
         DisplayEngine::mark_dirty(LAYER_TIMER);
     }
 
     // Some layouts' weekly readout also shows the stale mark and the reset time.
-    if (v.weekly.used_pct != _view.weekly.used_pct || weekly_level != _view.weekly.level ||
+    if (weekly_known_changed || v.weekly.used_pct != _view.weekly.used_pct || weekly_level != _view.weekly.level ||
         (Layout::weekly_shows_reset() &&
          (v.stale != _view.stale || v.weekly.reset_sec != _view.weekly.reset_sec))) {
         _view.weekly.used_pct = v.weekly.used_pct;

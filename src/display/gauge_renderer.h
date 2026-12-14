@@ -43,6 +43,10 @@ namespace GaugeRenderer {
     // Call periodically to animate dynamic modes. Returns true if redraw needed.
     bool tick();
 
+    // Fill level that draws no fill at all (Unknown usage): the empty track only. A fill of 0
+    // would still draw a sliver on the first degree.
+    static const float GAUGE_FILL_NONE = -1.0f;
+
     // Render a gauge arc directly to the display
     //   spec        - Arc geometry
     //   percentage  - Fill level (0.0 to 1.0)

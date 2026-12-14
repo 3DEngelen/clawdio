@@ -22,7 +22,6 @@
 #define LAYOUT_INTERFACE_CHECK(NS) \
     LAYOUT_INTERFACE_ASSERT(NS, draw, void(display_layer_t, const layout_frame_t &)); \
     LAYOUT_INTERFACE_ASSERT(NS, gauge_fill, float(uint8_t)); \
-    LAYOUT_INTERFACE_ASSERT(NS, placeholder_gauge_level, usage_level_t()); \
     LAYOUT_INTERFACE_ASSERT(NS, has_header_strip, bool()); \
     LAYOUT_INTERFACE_ASSERT(NS, content_dy, int16_t(uint8_t)); \
     LAYOUT_INTERFACE_ASSERT(NS, weekly_shows_reset, bool()); \

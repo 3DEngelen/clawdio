@@ -95,8 +95,8 @@ static void _apply_offline(display_view_t &v) {
     v.detail[0] = '\0';
 }
 
-// The offline screen shows from boot until the first valid line (the placeholder snapshot has
-// known usage, drawn as 0%) and again whenever the link goes silent (ADR 0004).
+// The offline screen shows from boot until the first valid line (the initial snapshot is
+// Unknown usage, drawn as "--") and again whenever the link goes silent (ADR 0004).
 static bool _show_offline() { return _usb_mode && (!_link_seen || _offline); }
 
 static void _update_link(uint32_t now) {
