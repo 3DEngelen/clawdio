@@ -72,7 +72,16 @@ void AnimEngine::set_base_anim(anim_id_t id) { HostState::anim_last_base = id; }
 
 void ContextualMessenger::on_state_change(app_state_t s) { HostState::messenger_last_state = s; }
 
-const char *I18n::tr(i18n_id_t) { return "text"; }
+static bool g_tr_echo = false;
+void HostState::set_tr_echo(bool on) { g_tr_echo = on; }
+// Default "text" for every id; with the echo on, "#<id>" so a test can tell which message showed.
+const char *I18n::tr(i18n_id_t id) {
+    static char ring[4][16]; static int next = 0;
+    if (!g_tr_echo) return "text";
+    char *b = ring[next]; next = (next + 1) % 4;
+    snprintf(b, sizeof(ring[0]), "#%d", (int)id);
+    return b;
+}
 static char g_lang[3] = "en";
 void I18n::set_lang(const char *code) { strncpy(g_lang, code, 2); g_lang[2] = '\0'; }
 void I18n::get_lang(char out[3]) { memcpy(out, g_lang, 3); }

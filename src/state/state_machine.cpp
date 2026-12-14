@@ -50,7 +50,7 @@ static display_view_t _published = display_view_initial();
 static uint32_t       _seq = 1;              // bumped on every publish that changed something
 static bool        _debug_override = false;
 static volatile bool _swap_requested = false;  // set while applying a swipe event, consumed by evaluate()
-static volatile bool _wake_requested = false;  // set by the display task (touch), consumed by evaluate()
+static volatile bool _wake_requested = false;  // set while applying EVENT_WAKE (touch posts it), consumed by evaluate()
 
 // --- The display snapshot ---
 
@@ -93,7 +93,7 @@ static void _publish() {
     strncpy(_view.detail, D.activity_detail, sizeof(_view.detail) - 1);
     _view.detail[sizeof(_view.detail) - 1] = '\0';
 
-    if (memcmp(&_view, &_published, sizeof(_view)) == 0) return;
+    if (display_view_equal(_view, _published)) return;   // field-wise: padding and bytes after a NUL are not a change
     const inbox_lock_t &l = inbox_platform_lock();   // the lock seam of #81: a short critical section around one struct copy
     if (l.lock) l.lock(l.ctx);
     memcpy(&_published, &_view, sizeof(_view));
@@ -451,36 +451,40 @@ static void _publish_usage(uint32_t now) {
 // Applies one parsed Status payload (logic task). This is what the API client used to do
 // field by field on its own task.
 static void _apply_status(const status_payload_t &sp, uint32_t now) {
-    // Slots, bind and publish form one step: nothing below blocks.
-    Accounts::Guard accounts_guard;
-    Accounts::set_count(sp.has_a2 ? 2 : 1);
-    _apply_account(0, sp.account[0]);
-    if (sp.has_a2) _apply_account(1, sp.account[1]);
+    // The Accounts lock covers the slot writes, the bind and the usage/notice step as one
+    // consistent step (it is recursive: the helpers take it too). It is released before the
+    // serial log, so a slow UART never holds it.
+    {
+        Accounts::Guard accounts_guard;
+        Accounts::set_count(sp.has_a2 ? 2 : 1);
+        _apply_account(0, sp.account[0]);
+        if (sp.has_a2) _apply_account(1, sp.account[1]);
 
-    if (sp.account[0].has_pi) D.tokens.poll_interval_sec = sp.account[0].pi;
+        if (sp.account[0].has_pi) D.tokens.poll_interval_sec = sp.account[0].pi;
 
-    // GUI-configurable usage-% thresholds (Settings page). Omitted entirely by payloads
-    // that don't set them (e.g. the CLI): the field keeps whatever it was (config.h's
-    // TOKEN_*_PCT on first boot).
-    if (sp.has_twp) D.tokens.warning_pct = sp.twp;
-    if (sp.has_tlp) D.tokens.low_pct = sp.tlp;
-    if (sp.has_tcp) D.tokens.critical_pct = sp.tcp;
+        // GUI-configurable usage-% thresholds (Settings page). Omitted entirely by payloads
+        // that don't set them (e.g. the CLI): the field keeps whatever it was (config.h's
+        // TOKEN_*_PCT on first boot).
+        if (sp.has_twp) D.tokens.warning_pct = sp.twp;
+        if (sp.has_tlp) D.tokens.low_pct = sp.tlp;
+        if (sp.has_tcp) D.tokens.critical_pct = sp.tcp;
 
-    if (sp.has_src) _copy_str(D.tokens.source, sizeof(D.tokens.source), sp.src);
-    else            strcpy(D.tokens.source, "api");
+        if (sp.has_src) _copy_str(D.tokens.source, sizeof(D.tokens.source), sp.src);
+        else            strcpy(D.tokens.source, "api");
 
-    // 'lang': UI language. Omitted payloads (e.g. from the CLI) leave the current value
-    // untouched: a single dropped or malformed packet must not flip the language back.
-    if (sp.has_lang) I18n::set_lang(sp.lang);
+        // 'lang': UI language. Omitted payloads (e.g. from the CLI) leave the current value
+        // untouched: a single dropped or malformed packet must not flip the language back.
+        if (sp.has_lang) I18n::set_lang(sp.lang);
 
-    if (sp.has_det) _copy_str(D.activity_detail, sizeof(D.activity_detail), sp.det);
-    else            D.activity_detail[0] = '\0';
+        if (sp.has_det) _copy_str(D.activity_detail, sizeof(D.activity_detail), sp.det);
+        else            D.activity_detail[0] = '\0';
 
-    // Rebind the displayed account (tokens, activity, error), then show it.
-    Accounts::set_link_ok(true);
-    _bind_displayed();
-    _line.clear(NOTIF_LINK);    // the Daemon answered: a link message is over
-    _publish_usage(now);
+        // Rebind the displayed account (tokens, activity, error), then show it.
+        Accounts::set_link_ok(true);
+        _bind_displayed();
+        _line.clear(NOTIF_LINK);    // the Daemon answered: a link message is over
+        _publish_usage(now);
+    }
 
     D.tokens.fresh = true;
     D.last_api_update_ms = now;

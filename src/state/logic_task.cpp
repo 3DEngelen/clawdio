@@ -1,6 +1,7 @@
 #include "logic_task.h"
 #include "state_machine.h"
 #include "app_state.h"
+#include "logic_cadence.h"
 #include "../display/contextual_messenger.h"
 #include "../config/config.h"
 #include "../utils/debug.h"
@@ -26,7 +27,7 @@ static void _logic_task_fn(void *param) {
             // Apply pending events, then evaluate state transitions
             StateMachine::tick(now);
             ContextualMessenger::tick();
-            next_tick = now + LOGIC_TICK_MS;
+            next_tick = logic_next_tick(next_tick, now, LOGIC_TICK_MS);   // no drift from a late wake-up
         } else {
             StateMachine::apply_pending(now);
         }

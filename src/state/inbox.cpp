@@ -29,8 +29,9 @@ bool Inbox::post(const event_t &e) {
             _has_link = true;
             return true;
         case EVENT_NOTIFY:
-            _notify = e.notify;
-            _has_notify = true;
+            if (e.notify.prio >= NOTIF_PRIO_COUNT) return false;
+            _notify[e.notify.prio] = e.notify;
+            _has_notify[e.notify.prio] = true;
             return true;
         case EVENT_DEBUG:
             _debug = e.debug;
@@ -66,11 +67,12 @@ bool Inbox::take(event_t &out) {
         _has_wifi = false;
         return true;
     }
-    if (_has_notify) {
+    for (int p = NOTIF_PRIO_COUNT - 1; p >= 0; p--) {
+        if (!_has_notify[p]) continue;
         memset(&out, 0, sizeof(out));
         out.kind = EVENT_NOTIFY;
-        out.notify = _notify;
-        _has_notify = false;
+        out.notify = _notify[p];
+        _has_notify[p] = false;
         return true;
     }
     if (_swipe_n > 0) {
@@ -96,7 +98,8 @@ void Inbox::clear() {
     InboxGuard g(_lock);
     _has_status = false;
     _has_debug = false;
-    _has_wifi = _has_wake = _has_link = _has_notify = false;
+    _has_wifi = _has_wake = _has_link = false;
+    for (int p = 0; p < NOTIF_PRIO_COUNT; p++) _has_notify[p] = false;
     _swipe_head = 0;
     _swipe_n = 0;
     _dropped_swipes = 0;

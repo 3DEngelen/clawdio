@@ -39,7 +39,12 @@ void TouchInput::poll() {
             LOG_DISP("Touch: swap account");
             // Posted, not applied here: the logic task picks the other Account on its next
             // tick (state_machine.h). The gesture already checked that 2 Accounts exist.
-            StateMachine::post(event_swipe(SWIPE_LEFT));
+            // A rejected swipe (queue full, see inbox.h) is logged: it can only happen when the
+            // logic task has stalled, and then the log is the only trace of it.
+            if (!StateMachine::post(event_swipe(SWIPE_LEFT))) {
+                LOG_DISP("Touch: swap rejected, inbox full (%lu dropped)",
+                         (unsigned long)StateMachine::inbox().dropped_swipes());
+            }
             break;
         default:
             break;

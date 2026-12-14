@@ -832,7 +832,98 @@ static void test_snapshot_consistency() {
            (unsigned)sizeof(NotificationLine), (unsigned)sizeof(machine_data_t));
 }
 
+// A link message from the API task ends by itself, as the old messenger rotation overwrote it
+// within ~4 s; it must not outlive narration for good.
+static void test_link_message_ends_by_itself() {
+    HostState::set_tr_echo(true);
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::line().set(NOTIF_NARRATION, "Idle line", T0);
+    StateMachine::post(event_link_message(S_DAEMON_OFFLINE));
+    tick_at(0);
+    char want[16]; snprintf(want, sizeof(want), "#%d", (int)S_DAEMON_OFFLINE);
+    CHECK(strcmp(HostState::notification(), want) == 0, "the link message shows (%s)", HostState::notification());
+    tick_at(NOTIF_LINK_MS - 500);
+    CHECK(strcmp(HostState::notification(), want) == 0, "still shown just before its time");
+    tick_at(NOTIF_LINK_MS);
+    CHECK(strcmp(HostState::notification(), "Idle line") == 0, "after %d ms the narration is back (%s)", NOTIF_LINK_MS, HostState::notification());
+    HostState::set_tr_echo(false);
+}
+
+// Two messages at different priorities between two ticks both arrive: boot narration is not
+// lost to the API task's link message and the link message wins the line meanwhile.
+static void test_two_notifies_between_ticks() {
+    HostState::set_tr_echo(true);
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_notify_id(NOTIF_NARRATION, S_CONNECTING_SHORT));
+    StateMachine::post(event_link_message(S_SEARCHING_PC));
+    tick_at(0);
+    char link[16], narr[16];
+    snprintf(link, sizeof(link), "#%d", (int)S_SEARCHING_PC); snprintf(narr, sizeof(narr), "#%d", (int)S_CONNECTING_SHORT);
+    CHECK(strcmp(HostState::notification(), link) == 0, "the link message shows (%s)", HostState::notification());
+    StateMachine::post(event_notify_text(NOTIF_LINK, ""));   // discovery answered
+    tick_at(500);
+    CHECK(strcmp(HostState::notification(), narr) == 0, "the narration was kept underneath (%s)", HostState::notification());
+    HostState::set_tr_echo(false);
+}
+
+// Story 20: Stale data and Login required lead to the right message.
+static void test_stale_and_login_messages() {
+    HostState::set_tr_echo(true);
+    char stale[16], login[16];
+    snprintf(stale, sizeof(stale), "#%d", (int)S_DATA_STALE); snprintf(login, sizeof(login), "#%d", (int)S_LOGIN_0);
+    // Stale: the old reading stays on screen (no Focus mode) with the "Data is old" notice.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(stale_payload(10)));
+    tick_at(0);
+    CHECK(!HostState::focus_on() && StateMachine::get_state() == STATE_IDLE, "stale data keeps the normal screen");
+    CHECK(strcmp(HostState::notification(), stale) == 0, "stale data: the Data is old notice (%s)", HostState::notification());
+    CHECK(HostState::snapshot().stale, "the snapshot marks the reading stale");
+    // Login required: Focus mode with the login text.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    status_payload_t p = payload(10, 10);
+    p.account[0].has_ok = true; p.account[0].ok = false;
+    p.account[0].has_err = true; strcpy(p.account[0].err, "token_expired");
+    StateMachine::post(event_status(p));
+    tick_at(0);
+    CHECK(StateMachine::get_state() == STATE_LOGIN_REQUIRED && HostState::focus_on() && strcmp(HostState::focus_text(), login) == 0,
+          "login required: Focus mode with the login text (%s)", HostState::focus_text());
+    CHECK(strcmp(HostState::notification(), login) == 0, "login required: the notice too (%s)", HostState::notification());
+    HostState::set_tr_echo(false);
+}
+
+// The change check compares what the screen shows, not padding or bytes after a string's NUL.
+static void test_snapshot_equality_ignores_padding() {
+    display_view_t a = display_view_initial(), b = display_view_initial();
+    // Poison the bytes after the NUL of the strings: same picture, different leftovers.
+    strcpy(a.notification, "hi"); strcpy(b.notification, "hi");
+    memset(a.notification + 3, 0x11, sizeof(a.notification) - 3); memset(b.notification + 3, 0x22, sizeof(b.notification) - 3);
+    strcpy(a.header.label, "AB"); strcpy(b.header.label, "AB");
+    memset(a.header.label + 3, 0x11, 2); memset(b.header.label + 3, 0x22, 2);
+    CHECK(display_view_equal(a, b), "bytes after a NUL are not a change");
+    b.notification[0] = 'H';
+    CHECK(!display_view_equal(a, b), "different text is a change");
+    b = a; b.session.used_pct = 1;   CHECK(!display_view_equal(a, b), "used_pct");
+    b = a; b.weekly.reset_sec = 1;   CHECK(!display_view_equal(a, b), "weekly reset");
+    b = a; b.stale = true;           CHECK(!display_view_equal(a, b), "stale");
+    b = a; b.header.hidden_attention = true; CHECK(!display_view_equal(a, b), "header attention");
+    b = a; b.gauge_seq++;            CHECK(!display_view_equal(a, b), "gauge_seq");
+    b = a; b.wifi = 2;               CHECK(!display_view_equal(a, b), "wifi");
+    b = a; b.focus_text[0] = 'x';    CHECK(!display_view_equal(a, b), "focus text");
+    // Through the machine: an idle tick does not publish even after the working copy was rebuilt
+    // over different leftover bytes.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload(10, 10)));
+    tick_at(0);
+    display_view_t v; const uint32_t s0 = StateMachine::read_snapshot(v);
+    for (int i = 1; i <= 6; i++) tick_at(500u * (uint32_t)i);
+    CHECK(StateMachine::read_snapshot(v) == s0, "an unchanged picture does not bump the sequence");
+}
+
 int main() {
+    test_link_message_ends_by_itself();
+    test_two_notifies_between_ticks();
+    test_stale_and_login_messages();
+    test_snapshot_equality_ignores_padding();
     test_cross_task_writes_are_events();
     test_notification_line_priority_and_no_flicker();
     test_timed_notification_ends();

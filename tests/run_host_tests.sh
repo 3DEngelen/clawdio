@@ -124,6 +124,11 @@ notification_line_test() {
   "$CXX" -std=c++17 -Wall -Wextra -I src/state tests/notification_line_test.cpp src/state/notification_line.cpp -o "$OUT/notification_line_test" &&
     "$OUT/notification_line_test"
 }
+# The logic task's tick schedule alone (pure).
+logic_cadence_test() {
+  "$CXX" -std=c++17 -Wall -Wextra -I src/state tests/logic_cadence_test.cpp -o "$OUT/logic_cadence_test" &&
+    "$OUT/logic_cadence_test"
+}
 # The inbox alone: plain counting lock, no Arduino shim, no FreeRTOS (the lock seam).
 inbox_test() {
   "$CXX" -std=c++17 -Wall -Wextra -I src/state tests/inbox_test.cpp src/state/inbox.cpp -o "$OUT/inbox_test" &&
@@ -206,6 +211,7 @@ step status_payload_test status_payload_test
 step state_transition_test state_transition_test
 step notification_line_test notification_line_test
 step inbox_test inbox_test
+step logic_cadence_test logic_cadence_test
 step state_machine_test state_machine_test
 step firmware_dialect_compile firmware_dialect_compile
 step display_baseline_c3 display_baseline_test c3

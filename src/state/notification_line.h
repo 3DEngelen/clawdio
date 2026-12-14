@@ -23,6 +23,7 @@
 // =============================================================
 
 #define NOTIF_TEXT_LEN 32   // same width as the view model's notification text
+#define NOTIF_LINK_MS  4000 // a link message ("Daemon offline") ends by itself after this long
 
 typedef enum : uint8_t {
     NOTIF_NARRATION = 0,

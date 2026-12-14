@@ -79,3 +79,24 @@ static inline display_view_t display_view_initial() {
     v.brightness = 255;     // BL_BRIGHTNESS_FULL
     return v;
 }
+
+// True when two snapshots show the same picture. Field by field, strings up to their NUL: the
+// struct's padding and the bytes after a string's terminator are not a change, so the state
+// machine never publishes (and the display never redraws) for them. A new field of
+// display_view_t must be added here; tests/state_machine_test.cpp checks the existing ones.
+static inline bool display_view_equal(const display_view_t &a, const display_view_t &b) {
+    return a.session.known == b.session.known && a.session.used_pct == b.session.used_pct &&
+           a.session.reset_sec == b.session.reset_sec && a.session.level == b.session.level &&
+           a.weekly.known == b.weekly.known && a.weekly.used_pct == b.weekly.used_pct &&
+           a.weekly.reset_sec == b.weekly.reset_sec && a.weekly.level == b.weekly.level &&
+           a.stale == b.stale &&
+           strncmp(a.notification, b.notification, sizeof(a.notification)) == 0 &&
+           strncmp(a.detail, b.detail, sizeof(a.detail)) == 0 &&
+           a.header.account_count == b.header.account_count && a.header.displayed == b.header.displayed &&
+           strncmp(a.header.label, b.header.label, sizeof(a.header.label)) == 0 &&
+           a.header.hidden_dot == b.header.hidden_dot && a.header.hidden_attention == b.header.hidden_attention &&
+           a.has_reading == b.has_reading && a.focus == b.focus &&
+           strncmp(a.focus_text, b.focus_text, sizeof(a.focus_text)) == 0 &&
+           a.usage_visible == b.usage_visible && a.gauge_mode == b.gauge_mode && a.gauge_seq == b.gauge_seq &&
+           a.brightness == b.brightness && a.wifi == b.wifi;
+}

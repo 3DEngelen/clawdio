@@ -33,9 +33,21 @@
 //                There is NO global app data any more: the machine's data is private to
 //                state_machine.cpp. Accounts keeps its recursive mutex (accounts.h), taken by the
 //                logic task only.
-//   Nothing is a direct cross-task write any more: the wake flag, the link failure and the
-//   WiFi status that #81 left are events (EVENT_WAKE, EVENT_LINK_FAILURE, EVENT_WIFI), and
-//   the messages other tasks put on the Notification line are EVENT_NOTIFY.
+//   Nothing is a direct cross-task write: the wake request, the link failure and the WiFi
+//   status are events (EVENT_WAKE, EVENT_LINK_FAILURE, EVENT_WIFI), and the messages other tasks
+//   put on the Notification line are EVENT_NOTIFY.
+//
+// WHICH CALLS BELONG TO WHOM (this header, by function)
+//   Any task:        post(), read_snapshot(), inbox().dropped_swipes(), get_state(), activity(),
+//                    state_name(), is_debug_override() (one-byte reads).
+//   Logic task only (or a host test standing in for it; none of these locks anything):
+//                    init(), tick(), apply_pending(), evaluate(), force_state(),
+//                    enter_debug_state(), exit_debug_override(), on_account_swap(),
+//                    on_account_reading(), on_link_failure(), show_focus_text(), line(),
+//                    activity_detail(). Other tasks reach the same effects through events
+//                    (event_debug_state / event_debug_auto, event_swipe, event_link_failure,
+//                    event_notify_*), never by calling these.
+//   Tests only:      test_data(), inbox().clear().
 //
 // THE NOTIFICATION LINE has one owner, NotificationLine (notification_line.h), held here: the
 // messenger's narration, the Detail text, the per-Account notice and the link messages are

@@ -176,7 +176,38 @@ static void test_new_events_never_evict_swipes() {
     CHECK(drain(in).n == 0, "clear empties the new slots too");
 }
 
+// Two messages at different priorities between two logic polls: the lower one must not lose
+// the higher one (boot narration "Connecting" vs the API task's link message), and the other
+// way round. Within one priority the latest still wins.
+static void test_notify_one_slot_per_priority() {
+    Inbox in(kLock);
+    in.post(event_notify_id(NOTIF_LINK, 7, 4000));
+    in.post(event_notify_id(NOTIF_NARRATION, 9));
+    Drained d = drain(in);
+    CHECK(d.n == 2, "a narration after a link message keeps both (got %d)", d.n);
+    CHECK(d.n == 2 && d.ev[0].notify.prio == NOTIF_LINK && d.ev[0].notify.text_id == 7 && d.ev[0].notify.duration_ms == 4000,
+          "the higher priority is handed out first, intact");
+    CHECK(d.n == 2 && d.ev[1].notify.prio == NOTIF_NARRATION && d.ev[1].notify.text_id == 9, "the lower one is not lost");
+    in.post(event_notify_text(NOTIF_NARRATION, "a"));
+    in.post(event_notify_text(NOTIF_LINK, "b"));
+    in.post(event_notify_text(NOTIF_NARRATION, "c"));
+    d = drain(in);
+    CHECK(d.n == 2 && strcmp(d.ev[1].notify.text, "c") == 0, "same priority: latest wins");
+    in.post(event_notify_text(NOTIF_DETAIL, "x"));
+    in.clear();
+    CHECK(drain(in).n == 0, "clear empties every notify slot");
+}
+
+// A link message is built with the duration the old code's messenger rotation gave it.
+static void test_link_message_is_timed() {
+    const event_t e = event_link_message(5);
+    CHECK(e.kind == EVENT_NOTIFY && e.notify.prio == NOTIF_LINK && e.notify.text_id == 5 && e.notify.duration_ms == NOTIF_LINK_MS && NOTIF_LINK_MS > 0,
+          "a link message ends by itself");
+}
+
 int main() {
+    test_notify_one_slot_per_priority();
+    test_link_message_is_timed();
     test_cross_task_events();
     test_status_discards_older_failure_but_not_the_reverse();
     test_new_events_never_evict_swipes();

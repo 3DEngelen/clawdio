@@ -15,8 +15,9 @@
 //            beyond a few microseconds of lock, never allocates, never calls into
 //            another module.
 //   take()   the logic task only, from StateMachine::tick(). Nothing else removes events.
-//   The lock is the only shared-state guard here; it is held just while an event is
-//   copied in or out, never while one is applied.
+//   The inbox lock is held just while an event is copied in or out, never while one is
+//   applied. The same lock seam also guards the display snapshot's publish and read
+//   (state_machine.cpp), one struct copy long.
 //
 // EVENTS are plain data (a tagged union, trivially copyable): tests build any scenario
 // by listing events.
@@ -32,7 +33,8 @@
 //                 Coalesces: latest wins. A newer Status payload discards a pending failure (the
 //                 poll that followed it worked); a failure never discards a pending payload.
 //   EVENT_NOTIFY  a message for the Notification line from another task ("Searching PC...").
-//                 Coalesces: latest wins (the line shows one message per priority anyway).
+//                 One slot per priority, latest wins within a priority: a boot narration and a
+//                 link message posted between two logic polls both arrive, none lost to the other.
 //
 // OVERFLOW RULE (bounded, static, never grows, never blocks)
 //   Status and debug overrides have one slot each, so they cannot overflow and can never
@@ -43,8 +45,8 @@
 //   payloads arrive; it can be dropped only by more than SWIPE_CAPACITY swipes between
 //   two logic ticks (500 ms), which a finger cannot do.
 //
-// take() order: the Status payload, the link failure, the WiFi status, the notification,
-// swipes oldest first, the wake request, then the debug override.
+// take() order: the Status payload, the link failure, the WiFi status, the notifications
+// (highest priority first), swipes oldest first, the wake request, then the debug override.
 // Order between different kinds is not preserved (each kind is independent state).
 //
 // THE LOCK is a seam: inbox_lock_t is two function pointers. Firmware passes a FreeRTOS
@@ -141,6 +143,12 @@ static inline event_t event_notify_id(notif_prio_t prio, int16_t text_id, uint32
     event_t e; memset(&e, 0, sizeof(e));
     e.kind = EVENT_NOTIFY; e.notify.prio = prio; e.notify.text_id = text_id; e.notify.duration_ms = duration_ms; return e;
 }
+// The API task's link messages ("Searching PC", "PC not found", "Daemon offline") end by
+// themselves after NOTIF_LINK_MS, as the old code's messenger rotation overwrote them within
+// ~4 s; a successful Status or discovery clears them sooner.
+static inline event_t event_link_message(int16_t text_id) {
+    return event_notify_id(NOTIF_LINK, text_id, NOTIF_LINK_MS);
+}
 static inline event_t event_notify_text(notif_prio_t prio, const char *text, uint32_t duration_ms = 0) {
     event_t e; memset(&e, 0, sizeof(e));
     e.kind = EVENT_NOTIFY; e.notify.prio = prio; e.notify.text_id = -1; e.notify.duration_ms = duration_ms;
@@ -179,7 +187,7 @@ private:
     bool          _has_wake = false;
     link_failure_event_t _link;
     bool          _has_link = false;
-    notify_event_t _notify;
-    bool          _has_notify = false;
+    notify_event_t _notify[NOTIF_PRIO_COUNT];
+    bool          _has_notify[NOTIF_PRIO_COUNT] = {};
     uint32_t      _dropped_swipes = 0;
 };

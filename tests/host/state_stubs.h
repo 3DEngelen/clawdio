@@ -12,6 +12,7 @@ namespace HostState {
     int  inbox_lock_depth();                    // 0 when every lock was released
     int  inbox_lock_max_depth();                // 1 when the lock is never taken recursively
     void reset_log();
+    void set_tr_echo(bool on);                  // I18n::tr returns "#<id>" instead of "text"
 
     // What the shell asked the engines to do (read-only for tests).
     extern int      anim_play_count;

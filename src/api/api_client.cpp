@@ -30,7 +30,7 @@ bool ApiClient::discover_server() {
     
     LOG_API("Starting UDP Discovery...");
     // Messages for the Notification line are events: the logic task's NotificationLine decides what shows.
-    StateMachine::post(event_notify_id(NOTIF_LINK, S_SEARCHING_PC));
+    StateMachine::post(event_link_message(S_SEARCHING_PC));
     
     _udp.begin(DISCOVERY_PORT);
     
@@ -65,7 +65,7 @@ bool ApiClient::discover_server() {
     }
     
     LOG_API("Discovery timeout.");
-    StateMachine::post(event_notify_id(NOTIF_LINK, S_PC_NOT_FOUND));
+    StateMachine::post(event_link_message(S_PC_NOT_FOUND));
     _udp.stop();
     return false;
 }
@@ -97,7 +97,7 @@ bool ApiClient::fetch_status() {
         LOG_API("HTTP error: %d", httpCode);
         _http.end();
         StateMachine::post(event_link_failure(S_DAEMON_OFFLINE, true));
-        StateMachine::post(event_notify_id(NOTIF_LINK, S_DAEMON_OFFLINE));
+        StateMachine::post(event_link_message(S_DAEMON_OFFLINE));
         return false;
     }
     
