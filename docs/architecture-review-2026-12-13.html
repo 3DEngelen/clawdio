@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Architecture review for M5Stack-clawdio</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+</script>
+<style>
+  .seam { border-style: dashed !important; }
+  .deep { background: linear-gradient(135deg, #0f172a, #1e293b); color: #e2e8f0; }
+  .lbl { font-size: .7rem; text-transform: uppercase; letter-spacing: .08em; }
+  .diagram { min-height: 320px; }
+</style>
+</head>
+<body class="bg-stone-50 text-slate-900 font-sans">
+<main class="max-w-6xl mx-auto px-6 py-12 space-y-14">
+
+<header class="space-y-4">
+  <h1 class="font-serif text-4xl">Architecture review: M5Stack-clawdio</h1>
+  <p class="text-sm text-slate-500">2026-12-13 · branch <span class="font-mono">docs/enclosure-research</span> · scope taken from the last ~150 commits (display engine, board layouts, daemon poller, wire payload, tray GUI)</p>
+  <div class="flex flex-wrap gap-6 text-xs text-slate-600">
+    <span class="flex items-center gap-2"><span class="inline-block w-5 h-4 border border-slate-500 bg-white"></span>module</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-8 border-t-2 border-dashed border-slate-500"></span>seam</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-8 border-t-2 border-red-600"></span>leakage</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-5 h-4 deep"></span>deep module</span>
+  </div>
+  <p class="text-xs text-slate-500">There's no GLOSSARY.md or docs/adr/, so no ADR conflicts. Domain terms (wire payload, account, usage source, health, threshold, expression state) come from docs/architecture.md.</p>
+</header>
+
+<!-- Housekeeping -->
+<section class="rounded-lg border border-amber-300 bg-amber-50 p-5 text-sm space-y-2">
+  <h2 class="lbl text-amber-800 font-semibold">Before any deepening: two quick fixes that aren't architecture changes</h2>
+  <ul class="list-disc pl-5 space-y-1">
+    <li><span class="font-mono">daemon/daemon/</span> and <span class="font-mono">installer/installer/</span> are stale copies from the initial commit, 29 tracked files (~4,400 LOC). Their <span class="font-mono">server.py</span> is 52 LOC vs the live one's 137. Nothing references them, but searches and agents keep landing in them. Deleting them removes complexity rather than moving it.</li>
+    <li>The daemon pytest suite never runs in CI. <span class="font-mono">build-firmware.yml</span> triggers on <span class="font-mono">daemon/**</span> but only runs the g++ host tests and <span class="font-mono">pio_envs_test.py</span>.</li>
+  </ul>
+</section>
+
+<section id="candidates" class="space-y-14">
+
+<!-- 1 -->
+<article id="c1" class="rounded-xl bg-white border border-slate-200 shadow-sm p-7 space-y-5">
+  <div class="flex flex-wrap items-center gap-3">
+    <h2 class="font-serif text-2xl">1 · Give the wire payload one owner on each side</h2>
+    <span class="rounded-full bg-emerald-100 text-emerald-800 px-3 py-0.5 text-xs font-semibold">Strong</span>
+    <span class="rounded-full bg-slate-100 text-slate-700 px-3 py-0.5 text-xs font-mono">in-process</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600 leading-6">
+    daemon/server.py (_shared_state, A2_FIELDS, _wire, update_state) · daemon/daemon.py (AccountPoller.fetch) · daemon/gui/controller.py · daemon/cli.py · daemon/expressions.py<br>
+    src/api/api_client.cpp (_read_account, top-level parse) · src/state/state_machine.cpp (parse_state_key, parse_activity)
+  </div>
+  <div class="grid md:grid-cols-2 gap-5">
+    <div class="rounded-lg border border-slate-200 p-4 diagram">
+      <div class="lbl text-slate-500 mb-2">Before: 6 writers, an untyped dict, a parser mixed with policy</div>
+      <pre class="mermaid">
+flowchart LR
+  P[AccountPoller.fetch] -->|data.copy| S((_shared_state dict))
+  C[controller: lang, twp/tlp/tcp, dbg_state] --> S
+  L[cli: dbg_state] --> S
+  E[expressions: dbg_state] --> S
+  J[JsonlWatcher: act/det] --> S
+  S -->|HTTP JSON| R[api_client _read_account]
+  R --> G[g_app_data globals]
+  R --> X[celebration trigger]
+  R --> Y[error→activity policy]
+  P -. "error, wait leak" .-> S
+  linkStyle 9 stroke:#dc2626,stroke-width:2px
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class X,Y leak
+      </pre>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4 diagram flex flex-col gap-3">
+      <div class="lbl text-slate-500">After: a payload module on each side, one golden fixture between them</div>
+      <div class="flex-1 grid grid-cols-[1fr_auto_1fr] gap-3 items-stretch">
+        <div class="deep rounded-lg p-3 flex flex-col">
+          <div class="lbl text-emerald-300">daemon · wire payload module</div>
+          <div class="mt-1 text-xs">build(account readings, device settings) → dict</div>
+          <div class="mt-auto space-y-1 text-[11px] text-slate-400">
+            <div class="border border-slate-600 rounded px-2 py-0.5">key schema + A2 subset</div>
+            <div class="border border-slate-600 rounded px-2 py-0.5">sr/wr clamp, label trim</div>
+            <div class="border border-slate-600 rounded px-2 py-0.5">omit-unless-set (lang, thresholds)</div>
+          </div>
+        </div>
+        <div class="flex flex-col items-center justify-center text-[11px] text-slate-500 gap-1">
+          <div class="h-24 border-l-2 border-dashed border-slate-400"></div>
+          <div class="rounded bg-amber-100 text-amber-800 px-2 py-1 font-mono">golden.json</div>
+          <div class="h-24 border-l-2 border-dashed border-slate-400"></div>
+        </div>
+        <div class="deep rounded-lg p-3 flex flex-col">
+          <div class="lbl text-emerald-300">firmware · payload parser</div>
+          <div class="mt-1 text-xs">parse(json) → payload struct (no globals)</div>
+          <div class="mt-auto space-y-1 text-[11px] text-slate-400">
+            <div class="border border-slate-600 rounded px-2 py-0.5">per-account fields, a2</div>
+            <div class="border border-slate-600 rounded px-2 py-0.5">activity / state key tables</div>
+            <div class="border border-slate-600 rounded px-2 py-0.5">host-compiled by g++ tests</div>
+          </div>
+        </div>
+      </div>
+      <div class="text-[11px] text-slate-500">api_client binds the struct into Accounts and g_app_data. The celebration trigger and error→activity policy move into the state machine (candidate 4).</div>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-5 text-sm">
+    <div><div class="lbl text-slate-500 mb-1">Problem</div>The payload schema lives in six daemon writers and one firmware parser, and nothing checks them against each other. It has already drifted: <span class="font-mono">error</span>/<span class="font-mono">wait</span> stay on the wire after a 429, and <span class="font-mono">lang:"en"</span> is always sent, so it overrides the device-portal language on every poll.</div>
+    <div><div class="lbl text-slate-500 mb-1">Solution</div>One module per side owns every key. Both sides' tests read the same golden JSON fixture, so drift fails a test instead of shipping.</div>
+    <div><div class="lbl text-slate-500 mb-1">Wins</div>
+      <ul class="list-disc pl-5 space-y-0.5">
+        <li>locality: schema changes touch one module per side</li>
+        <li>parser becomes host-testable</li>
+        <li>golden fixture catches drift</li>
+        <li>drops CONTRIBUTING's "update three places" rule</li>
+        <li>tests stop poking <span class="font-mono">_shared_state</span></li>
+      </ul>
+    </div>
+  </div>
+</article>
+
+<!-- 2 -->
+<article id="c2" class="rounded-xl bg-white border border-slate-200 shadow-sm p-7 space-y-5">
+  <div class="flex flex-wrap items-center gap-3">
+    <h2 class="font-serif text-2xl">2 · Split the display engine into a compositor and per-board layout views</h2>
+    <span class="rounded-full bg-emerald-100 text-emerald-800 px-3 py-0.5 text-xs font-semibold">Strong</span>
+    <span class="rounded-full bg-slate-100 text-slate-700 px-3 py-0.5 text-xs font-mono">ports &amp; adapters</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600 leading-6">
+    src/display/display_engine.cpp (761 LOC, 18 changes) · src/boards/core2/board_layout.h · src/boards/c3/board_layout.h · src/display/gauge_renderer.cpp · src/display/usage_view.h · src/display/panel.h
+  </div>
+  <div class="grid md:grid-cols-2 gap-5">
+    <div class="rounded-lg border border-slate-200 p-4 diagram">
+      <div class="lbl text-slate-500 mb-3">Before: one file, two engines interleaved by about 14 #if blocks</div>
+      <div class="space-y-1 text-[11px] font-mono">
+        <div class="border-l-4 border-slate-400 bg-slate-50 px-2 py-1">dirty-layer compositor + sprite buffer</div>
+        <div class="border-l-4 border-orange-400 bg-orange-50 px-2 py-1">#if HAS_HERO_LAYOUT → _render_percentage (hero)</div>
+        <div class="border-l-4 border-sky-400 bg-sky-50 px-2 py-1">#else → _render_percentage (round, magic geometry)</div>
+        <div class="border-l-4 border-orange-400 bg-orange-50 px-2 py-1">#if → _render_timer / weekly badge / notification (hero)</div>
+        <div class="border-l-4 border-sky-400 bg-sky-50 px-2 py-1">#else → same four, C3 (TEXT_CENTER_X - 60 …)</div>
+        <div class="border-l-4 border-orange-400 bg-orange-50 px-2 py-1">#if HAS_HEADER_STRIP → _sync_header (takes Accounts::Guard)</div>
+        <div class="border-l-4 border-slate-400 bg-slate-50 px-2 py-1">_wrap_text (untested)</div>
+        <div class="border-l-4 border-red-500 bg-red-50 px-2 py-1">"~%d%%" → _pct_text → atoi() round trip</div>
+        <div class="border-l-4 border-red-500 bg-red-50 px-2 py-1">threshold colour copy #1, #2, #3 (gauge), #4 …</div>
+        <div class="border-l-4 border-orange-400 bg-orange-50 px-2 py-1">~30 HERO_* macros repacked into hero_layout_t</div>
+        <div class="border-l-4 border-slate-400 bg-slate-50 px-2 py-1">boot logo ×2, brightness fade, focus mode</div>
+      </div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4 diagram flex flex-col gap-3">
+      <div class="lbl text-slate-500">After: two adapters at a real seam</div>
+      <div class="deep rounded-lg p-3">
+        <div class="lbl text-emerald-300">Display compositor</div>
+        <div class="text-xs mt-1">update(view model) · render()</div>
+        <div class="text-[11px] text-slate-400 mt-1">dirty layers, sprite buffer, fade, boot sequence</div>
+      </div>
+      <div class="border-t-2 border-dashed border-slate-400 relative"><span class="absolute -top-3 left-2 bg-white px-1 text-[10px] text-slate-500">layout seam: draw(view model, Panel)</span></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="rounded-lg border-2 border-orange-400 p-3 text-xs"><div class="lbl text-orange-700">hero layout (Core2)</div><div class="text-slate-500 mt-1">reads core2/board_layout.h</div></div>
+        <div class="rounded-lg border-2 border-sky-400 p-3 text-xs"><div class="lbl text-sky-700">round layout (C3)</div><div class="text-slate-500 mt-1">reads c3/board_layout.h</div></div>
+      </div>
+      <div class="rounded border border-slate-300 bg-slate-50 p-2 text-[11px] text-slate-600">The view model carries numbers, not strings: used %, stale flag, reset seconds, usage level. A third Panel adapter (an in-memory framebuffer) lets host tests render each layout.</div>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-5 text-sm">
+    <div><div class="lbl text-slate-500 mb-1">Problem</div>This is the hottest file in the repo. Every layout tweak means editing a 761-line file that is two engines selected by <span class="font-mono">#if</span>, and it can't be rendered off-device.</div>
+    <div><div class="lbl text-slate-500 mb-1">Solution</div>Keep the compositor generic. Each board's layout becomes its own module, fed by a plain view model. Usage level and reset formatting go through <span class="font-mono">usage_view.h</span> everywhere.</div>
+    <div><div class="lbl text-slate-500 mb-1">Wins</div>
+      <ul class="list-disc pl-5 space-y-0.5">
+        <li>layout edits stay in one file per board</li>
+        <li>five threshold copies collapse to one</li>
+        <li>the text round trip goes away</li>
+        <li>host-rendered layout tests</li>
+        <li>a third board is just a third adapter</li>
+      </ul>
+    </div>
+  </div>
+</article>
+
+<!-- 3 -->
+<article id="c3" class="rounded-xl bg-white border border-slate-200 shadow-sm p-7 space-y-5">
+  <div class="flex flex-wrap items-center gap-3">
+    <h2 class="font-serif text-2xl">3 · Return one fetch outcome from the usage source</h2>
+    <span class="rounded-full bg-amber-100 text-amber-800 px-3 py-0.5 text-xs font-semibold">Worth exploring</span>
+    <span class="rounded-full bg-slate-100 text-slate-700 px-3 py-0.5 text-xs font-mono">local-substitutable</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600 leading-6">
+    daemon/daemon.py (AccountPoller.fetch, _publish) · daemon/usage_sources.py (UsageSourceSelector, SourceHealth, probe_skipped) · daemon/collector.py · daemon/polling.py · daemon/tests/test_poller.py
+  </div>
+  <div class="grid md:grid-cols-2 gap-5">
+    <div class="rounded-lg border border-slate-200 p-4 diagram">
+      <div class="lbl text-slate-500 mb-2">Before: the outcome arrives through three channels</div>
+      <pre class="mermaid">
+flowchart TB
+  F[AccountPoller.fetch]
+  U[UsageSourceSelector] -->|"data['error']"| F
+  U -->|"wait_time: ConnectionWait float subclass"| F
+  U -. "probe_skipped flag, read after the call" .-> F
+  F -->|"self.health.failure()"| H[SourceHealth]
+  F --> P[PollPolicy]
+  F -->|"module-global server"| S[server]
+  T[tests: collector_factory] -. bypasses health .-> F
+  linkStyle 2 stroke:#dc2626,stroke-width:2px
+  linkStyle 3 stroke:#dc2626,stroke-width:2px
+  linkStyle 6 stroke:#dc2626,stroke-width:2px
+      </pre>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4 diagram">
+      <div class="lbl text-slate-500 mb-2">After: one value crosses the seam</div>
+      <pre class="mermaid">
+flowchart TB
+  U[Usage source module<br/>selector + health + collectors]:::deep -->|"FetchOutcome: ok / rate_limited / expired / unreachable / skipped"| F[AccountPoller]
+  F --> P[PollPolicy]
+  F -->|"account reading"| W[wire payload module]
+  Fake[fake usage source] -.-> F
+  classDef deep fill:#0f172a,color:#e2e8f0,stroke:#0f172a;
+      </pre>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-5 text-sm">
+    <div><div class="lbl text-slate-500 mb-1">Problem</div><span class="font-mono">fetch</span> decodes the outcome from a dict key, a float subclass and a side-channel flag, then reaches into health. The tests' factory skips health completely.</div>
+    <div><div class="lbl text-slate-500 mb-1">Solution</div>The usage source returns a single outcome value and keeps health internal. The poller maps each outcome to policy and hands a reading to the wire payload module.</div>
+    <div><div class="lbl text-slate-500 mb-1">Wins</div>
+      <ul class="list-disc pl-5 space-y-0.5">
+        <li>fetch shrinks to a mapping table</li>
+        <li>health exercised in poller tests</li>
+        <li>no more <span class="font-mono">server</span> global in tests</li>
+        <li>collector's fabricated 0s show up</li>
+      </ul>
+    </div>
+  </div>
+</article>
+
+<!-- 4 -->
+<article id="c4" class="rounded-xl bg-white border border-slate-200 shadow-sm p-7 space-y-5">
+  <div class="flex flex-wrap items-center gap-3">
+    <h2 class="font-serif text-2xl">4 · Make the state machine one deep module behind a single inbox</h2>
+    <span class="rounded-full bg-amber-100 text-amber-800 px-3 py-0.5 text-xs font-semibold">Worth exploring</span>
+    <span class="rounded-full bg-slate-100 text-slate-700 px-3 py-0.5 text-xs font-mono">in-process</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600 leading-6">
+    src/state/state_machine.cpp (607 LOC) · src/state/accounts.cpp · src/api/api_client.cpp · src/app_state.h (g_app_data) · src/display/display_engine.cpp statics · src/messages/contextual_messenger.cpp
+  </div>
+  <div class="grid md:grid-cols-2 gap-5">
+    <div class="rounded-lg border border-slate-200 p-4 diagram">
+      <div class="lbl text-slate-500 mb-2">Before: four tasks write shared statics on a dual-core chip</div>
+      <svg viewBox="0 0 420 280" class="w-full">
+        <g font-size="11" font-family="ui-monospace,monospace">
+          <rect x="10" y="10" width="110" height="34" rx="4" fill="#fff" stroke="#64748b"/><text x="65" y="31" text-anchor="middle">API task</text>
+          <rect x="10" y="80" width="110" height="34" rx="4" fill="#fff" stroke="#64748b"/><text x="65" y="101" text-anchor="middle">logic task</text>
+          <rect x="10" y="150" width="110" height="34" rx="4" fill="#fff" stroke="#64748b"/><text x="65" y="171" text-anchor="middle">display task</text>
+          <rect x="10" y="220" width="110" height="34" rx="4" fill="#fff" stroke="#64748b"/><text x="65" y="241" text-anchor="middle">anim task</text>
+          <rect x="260" y="20" width="150" height="40" rx="4" fill="#fef2f2" stroke="#dc2626"/><text x="335" y="38" text-anchor="middle">g_app_data</text><text x="335" y="52" text-anchor="middle" font-size="9">"protected by mutex": none</text>
+          <rect x="260" y="105" width="150" height="40" rx="4" fill="#fef2f2" stroke="#dc2626"/><text x="335" y="123" text-anchor="middle">DisplayEngine statics</text><text x="335" y="137" text-anchor="middle" font-size="9">_pct_text, _dirty[]: no lock</text>
+          <rect x="260" y="190" width="150" height="40" rx="4" fill="#f0fdf4" stroke="#16a34a"/><text x="335" y="208" text-anchor="middle">Accounts</text><text x="335" y="222" text-anchor="middle" font-size="9">recursive mutex ✓</text>
+          <g stroke="#dc2626" stroke-width="1.5" fill="none">
+            <line x1="120" y1="27" x2="260" y2="40"/><line x1="120" y1="27" x2="260" y2="125"/>
+            <line x1="120" y1="97" x2="260" y2="40"/><line x1="120" y1="97" x2="260" y2="125"/>
+            <line x1="120" y1="167" x2="260" y2="125"/><line x1="120" y1="237" x2="260" y2="125"/>
+          </g>
+          <g stroke="#16a34a" stroke-width="1.2" fill="none"><line x1="120" y1="27" x2="260" y2="210"/><line x1="120" y1="167" x2="260" y2="210"/></g>
+          <text x="140" y="270" font-size="10" fill="#dc2626">_apply_state also runs on the API task (dbg_state)</text>
+        </g>
+      </svg>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4 diagram flex flex-col gap-3">
+      <div class="lbl text-slate-500">After: the other tasks post events; only the logic task applies them</div>
+      <div class="flex gap-2 text-[11px]">
+        <div class="flex-1 rounded border border-slate-400 p-2 text-center">API task<br><span class="text-slate-500">post(payload)</span></div>
+        <div class="flex-1 rounded border border-slate-400 p-2 text-center">touch<br><span class="text-slate-500">post(swipe)</span></div>
+        <div class="flex-1 rounded border border-slate-400 p-2 text-center">portal<br><span class="text-slate-500">post(dbg_state)</span></div>
+      </div>
+      <div class="border-t-2 border-dashed border-slate-400 relative"><span class="absolute -top-3 left-2 bg-white px-1 text-[10px] text-slate-500">seam: one queue</span></div>
+      <div class="deep rounded-lg p-3 flex-1">
+        <div class="lbl text-emerald-300">State machine (logic task)</div>
+        <div class="text-xs mt-1">post(event) · tick(now)</div>
+        <div class="mt-3 grid grid-cols-2 gap-1 text-[11px] text-slate-400">
+          <div class="border border-slate-600 rounded px-2 py-0.5">pure next_state(cur, inputs, ms, rng)</div>
+          <div class="border border-slate-600 rounded px-2 py-0.5">celebration trigger</div>
+          <div class="border border-slate-600 rounded px-2 py-0.5">error → activity</div>
+          <div class="border border-slate-600 rounded px-2 py-0.5">notification-line owner</div>
+        </div>
+      </div>
+      <div class="text-[11px] text-slate-500">The display task gets a snapshot view model (candidate 2) instead of reading shared strings.</div>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-5 text-sm">
+    <div><div class="lbl text-slate-500 mb-1">Problem</div>Only <span class="font-mono">Accounts</span> is locked. The rest of the cross-task state relies on convention, so torn strings, lost dirty flags and a flickering notification line are all possible. The 300-line transition switch can't be host-tested.</div>
+    <div><div class="lbl text-slate-500 mb-1">Solution</div>Other tasks post events into one inbox. The logic task owns transitions, and the transition rules become a pure function.</div>
+    <div><div class="lbl text-slate-500 mb-1">Wins</div>
+      <ul class="list-disc pl-5 space-y-0.5">
+        <li>one owner per piece of shared state</li>
+        <li>transitions get g++ host tests</li>
+        <li>repeated activity branches collapse to one</li>
+        <li>one owner for the notification line</li>
+      </ul>
+    </div>
+  </div>
+</article>
+
+<!-- 5 -->
+<article id="c5" class="rounded-xl bg-white border border-slate-200 shadow-sm p-7 space-y-5">
+  <div class="flex flex-wrap items-center gap-3">
+    <h2 class="font-serif text-2xl">5 · One device-settings module for language and thresholds</h2>
+    <span class="rounded-full bg-slate-200 text-slate-700 px-3 py-0.5 text-xs font-semibold">Speculative</span>
+    <span class="rounded-full bg-slate-100 text-slate-700 px-3 py-0.5 text-xs font-mono">in-process</span>
+  </div>
+  <div class="font-mono text-sm text-slate-600 leading-6">
+    daemon/gui/settings.py (14 getter/setter pairs) · daemon/gui/main_window.py (threshold spinbox handlers, account-spec serializer) · daemon/server.py · daemon/jsonl_watcher.py (_PHRASES, MAX_DETAIL_LEN) · src/config/config.h · src/wifi/wifi_provisioning.cpp (NVS lang)
+  </div>
+  <div class="grid md:grid-cols-2 gap-5">
+    <div class="rounded-lg border border-slate-200 p-4 diagram">
+      <div class="lbl text-slate-500 mb-3">Before: shallow interface, scattered defaults (mass diagram)</div>
+      <div class="flex items-end gap-6 h-60">
+        <div class="flex flex-col items-center gap-1"><div class="w-16 h-44 bg-red-200 border border-red-400"></div><div class="w-16 h-12 bg-slate-300"></div><div class="text-[10px] text-center">settings.py<br>interface ≈ impl</div></div>
+        <div class="text-[11px] space-y-1 text-slate-600">
+          <div>50/80/95 defaults: <b>3 places</b></div>
+          <div>ordering invariant: <b>35 lines of spinbox code</b>, untested</div>
+          <div>language authorities: <b>5</b></div>
+          <div>port 52943: <b>9 places</b></div>
+          <div>login rule: <b>status.py and firmware</b></div>
+        </div>
+      </div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4 diagram">
+      <div class="lbl text-slate-500 mb-3">After</div>
+      <div class="flex items-end gap-6 h-60">
+        <div class="flex flex-col items-center gap-1"><div class="w-16 h-8 bg-emerald-200 border border-emerald-500"></div><div class="w-16 h-48 deep"></div><div class="text-[10px] text-center">device settings<br>small interface</div></div>
+        <div class="text-[11px] space-y-1 text-slate-600">
+          <div>load() / save(settings) / validate</div>
+          <div>ordered thresholds enforced inside</div>
+          <div>"unset" means don't send, so the portal's choice stands</div>
+          <div>shared constants: port, defaults</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-5 text-sm">
+    <div><div class="lbl text-slate-500 mb-1">Problem</div>Thresholds and language have no single authority. The settings interface is as wide as its implementation.</div>
+    <div><div class="lbl text-slate-500 mb-1">Solution</div>A device-settings module owns defaults, ordering and "unset" semantics, and feeds the wire payload module (candidate 1).</div>
+    <div><div class="lbl text-slate-500 mb-1">Wins</div>
+      <ul class="list-disc pl-5 space-y-0.5">
+        <li>threshold invariant gets tested</li>
+        <li>the portal language survives</li>
+        <li>14 pairs become one value</li>
+      </ul>
+    </div>
+  </div>
+  <div class="rounded border border-slate-200 bg-slate-50 p-2 text-xs text-slate-600">Speculative because most of the gain comes from candidate 1. Revisit it after that.</div>
+</article>
+
+</section>
+
+<section id="top-recommendation" class="rounded-xl deep p-8 space-y-3">
+  <div class="lbl text-emerald-300">Top recommendation</div>
+  <h2 class="font-serif text-3xl"><a href="#c1" class="underline decoration-emerald-400">1 · Give the wire payload one owner on each side</a></h2>
+  <p class="text-slate-300 max-w-3xl">It's the only seam between daemon and firmware, and the one place where drift already shows up as user-visible bugs (the portal language is overwritten, <span class="font-mono">error</span>/<span class="font-mono">wait</span> stick on the wire). The golden fixture is also the cheapest way to get host tests onto the firmware. Candidates 3, 4 and 5 all hand their results to this module, so building it first gives them somewhere to land.</p>
+</section>
+
+</main>
+</body>
+</html>
