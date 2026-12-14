@@ -14,6 +14,8 @@ import server
 import status_payload
 import discovery
 import ports
+import serial_sender
+import sys
 from jsonl_watcher import JsonlWatcher
 from usage_estimator import UsageEstimator
 from accounts import Account, MAX_ACCOUNTS, display_labels, load_accounts
@@ -255,6 +257,9 @@ def main():
     logging.info(f"Serving on port: {port}")
 
     bootstrap(port)
+    usb = serial_sender.parse_usb_args(sys.argv[1:])
+    if usb is not None:
+        serial_sender.start_serial_sender(port_name=usb or None)
 
     # Start JSONL Watcher for real-time local activity detection
     accounts = load_accounts()
