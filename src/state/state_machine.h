@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app_state.h"
+#include "accounts.h"
 
 // =============================================================
 // State Machine — Transition logic
@@ -45,5 +46,17 @@ namespace StateMachine {
     // screen (login required etc.) is re-evaluated at once. Safe to call from
     // another task: it only posts a request for the logic task's next tick.
     void on_account_swap();
+
+    // The API client reports one Account's reading (slot `a` already holds the new raw values,
+    // prev_* are the values it held before). The machine decides what it means: the Account's
+    // Activity (error code -> RATE_LIMIT / LOGIN_REQUIRED / ERROR, a missing code for a logged-out
+    // account 2) and, for the Displayed account, whether a Weekly window reset asks for a
+    // Celebration. `has_err` = the payload carried an error code (even an empty one).
+    void on_account_reading(uint8_t index, bool displayed, account_t &a,
+                            uint8_t prev_session_pct, uint8_t prev_weekly_pct, bool has_err);
+
+    // The Daemon could not be reached or its answer was unusable: an error Activity. `message`
+    // (nullable) becomes the error text; `usage_invalid` also marks the usage reading not valid.
+    void on_link_failure(const char *message, bool usage_invalid);
 
 } // namespace StateMachine

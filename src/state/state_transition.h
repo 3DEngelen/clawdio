@@ -78,3 +78,22 @@ transition_enter_plan_t transition_enter(transition_state_t &st, app_state_t nex
 
 // A fresh machine: BOOT, clock started at now_ms.
 transition_state_t transition_initial(uint32_t now_ms);
+
+// --- Reading policy (#80): what a reported reading means ---
+// The API client only reports readings (HTTP, parsing, posting). What they mean for the
+// screen is decided here, pure and host-tested.
+
+// The Activity of one Account: its local Activity wins; with none, an error code maps to
+// RATE_LIMIT ("rate_limit"), LOGIN_REQUIRED ("token_expired", "no_token") or ERROR (any other).
+activity_t transition_reading_activity(activity_t reported, const char *err);
+
+// The error code an Account gets when the Daemon sent none: an older Daemon sends none for
+// account 2, so a logged-out account (not valid, not merely stale) reads as "no_token".
+// "" for anything else. `primary` = account 1.
+const char *transition_missing_error(bool primary, bool valid, bool stale);
+
+// A Weekly window reset (Celebration): the Displayed account's Session or Weekly usage fell
+// from >= 20 to < 10 between two readings. Edge-triggered on the previous reading, so it is
+// true for one payload per reset, not for every payload that reads low.
+bool transition_weekly_reset_seen(bool displayed, uint8_t prev_session, uint8_t session,
+                                  uint8_t prev_weekly, uint8_t weekly);

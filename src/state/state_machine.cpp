@@ -217,3 +217,24 @@ void StateMachine::request_wake() {
 void StateMachine::on_account_swap() {
     _swap_requested = true;
 }
+
+void StateMachine::on_account_reading(uint8_t index, bool displayed, account_t &a,
+                                      uint8_t prev_session_pct, uint8_t prev_weekly_pct, bool has_err) {
+    if (!has_err) {
+        strncpy(a.err, transition_missing_error(index == 0, a.valid, a.stale), sizeof(a.err) - 1);
+        a.err[sizeof(a.err) - 1] = '\0';
+    }
+    a.activity = transition_reading_activity(a.activity, a.err);
+    if (transition_weekly_reset_seen(displayed, prev_session_pct, a.session_pct, prev_weekly_pct, a.weekly_pct)) {
+        g_app_data.weekly_reset = true;
+    }
+}
+
+void StateMachine::on_link_failure(const char *message, bool usage_invalid) {
+    if (usage_invalid) g_app_data.tokens.valid = false;
+    if (message) {
+        strncpy(g_app_data.last_error, message, sizeof(g_app_data.last_error) - 1);
+        g_app_data.last_error[sizeof(g_app_data.last_error) - 1] = '\0';
+    }
+    g_app_data.activity = ACTIVITY_ERROR;
+}

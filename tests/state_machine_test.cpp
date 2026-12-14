@@ -430,7 +430,93 @@ static void test_chrome() {
     CHECK(HostState::focus_on && strcmp(HostState::focus_text, "text") == 0, "generic API error text without a code");
 }
 
+// The API client only reports readings (#80); the Celebration trigger and the error-to-Activity
+// rule are the machine's. Drive them as the client does: fill a slot, then report it.
+static account_t reading(uint8_t s, uint8_t w, activity_t act, const char *err, bool ok = true, bool stale = false) {
+    account_t a = {};
+    a.session_pct = s; a.weekly_pct = w; a.valid = ok; a.stale = stale; a.activity = act;
+    if (err) strncpy(a.err, err, sizeof(a.err) - 1);
+    return a;
+}
+
+// One poll of the Displayed account: new values arrive, the previous ones are the slot's.
+static void poll(account_t &slot, uint8_t s, uint8_t w, activity_t act, const char *err) {
+    const uint8_t ps = slot.session_pct, pw = slot.weekly_pct;
+    slot.session_pct = s; slot.weekly_pct = w; slot.activity = act;
+    slot.err[0] = '\0'; if (err) strncpy(slot.err, err, sizeof(slot.err) - 1);
+    StateMachine::on_account_reading(0, true, slot, ps, pw, err != nullptr);
+    // Accounts::bind() would copy these to the shared data.
+    g_app_data.activity = slot.activity;
+    strncpy(g_app_data.last_error, slot.err, sizeof(g_app_data.last_error) - 1);
+}
+
+static void test_celebration_once_per_reset() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    account_t slot = reading(10, 60, ACTIVITY_IDLE, nullptr);
+    poll(slot, 10, 60, ACTIVITY_IDLE, nullptr);
+    CHECK(!g_app_data.weekly_reset, "an ordinary payload does not celebrate");
+    poll(slot, 10, 5, ACTIVITY_IDLE, nullptr);                     // Weekly window reset
+    CHECK(g_app_data.weekly_reset, "reset flagged");
+    StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_CELEBRATION && !g_app_data.weekly_reset, "celebrates and consumes the flag");
+    HostState::set_millis(T0 + 5001); StateMachine::evaluate();   // CELEBRATION -> HAPPY
+    // The next payloads still read a low Weekly: no second Celebration.
+    for (int i = 0; i < 3; i++) {
+        poll(slot, 10, 5, ACTIVITY_IDLE, nullptr);
+        CHECK(!g_app_data.weekly_reset, "later payloads do not celebrate again");
+    }
+    // The hidden account resetting does not celebrate.
+    account_t other = reading(80, 80, ACTIVITY_IDLE, nullptr);
+    StateMachine::on_account_reading(1, false, other, 80, 80, false);
+    other.session_pct = 0;
+    StateMachine::on_account_reading(1, false, other, 80, 80, false);
+    CHECK(!g_app_data.weekly_reset, "hidden account never celebrates");
+}
+
+static void test_error_to_activity_and_focus() {
+    const struct { const char *err; activity_t act; app_state_t state; const char *focus; } rows[] = {
+        { "rate_limit",    ACTIVITY_RATE_LIMIT,     STATE_RATE_LIMITED,  "text" },
+        { "token_expired", ACTIVITY_LOGIN_REQUIRED, STATE_LOGIN_REQUIRED, "text" },
+        { "no_token",      ACTIVITY_LOGIN_REQUIRED, STATE_LOGIN_REQUIRED, "text" },
+        { "E42",           ACTIVITY_ERROR,          STATE_ERROR,         "E42" },
+    };
+    for (unsigned i = 0; i < 4; i++) {
+        arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+        account_t slot = reading(10, 10, ACTIVITY_IDLE, nullptr, false);
+        poll(slot, 10, 10, ACTIVITY_IDLE, rows[i].err);
+        CHECK(slot.activity == rows[i].act, "%s -> activity %d", rows[i].err, (int)slot.activity);
+        StateMachine::evaluate();
+        CHECK(StateMachine::get_state() == rows[i].state && HostState::focus_on &&
+              strcmp(HostState::focus_text, rows[i].focus) == 0,
+              "%s -> %s focus '%s'", rows[i].err, StateMachine::state_name(StateMachine::get_state()), HostState::focus_text);
+    }
+    // Account 2 without an error code, logged out (not stale): Login required.
+    account_t a2 = reading(0, 0, ACTIVITY_IDLE, nullptr, false, false);
+    StateMachine::on_account_reading(1, false, a2, 0, 0, false);
+    CHECK(strcmp(a2.err, "no_token") == 0 && a2.activity == ACTIVITY_LOGIN_REQUIRED, "account 2 logged out");
+    account_t a2s = reading(0, 0, ACTIVITY_IDLE, nullptr, false, true);
+    StateMachine::on_account_reading(1, false, a2s, 0, 0, false);
+    CHECK(a2s.err[0] == '\0' && a2s.activity == ACTIVITY_IDLE, "account 2 stale is only no data");
+    // Local activity beats the error.
+    account_t busy = reading(0, 0, ACTIVITY_THINKING, "rate_limit");
+    StateMachine::on_account_reading(0, true, busy, 0, 0, true);
+    CHECK(busy.activity == ACTIVITY_THINKING, "work beats error");
+
+    // The link to the Daemon failing is an error Activity with the message.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    g_app_data.tokens.valid = true;
+    StateMachine::on_link_failure("PC offline", true);
+    CHECK(g_app_data.activity == ACTIVITY_ERROR && !g_app_data.tokens.valid && strcmp(g_app_data.last_error, "PC offline") == 0, "link failure");
+    StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_ERROR && strcmp(HostState::focus_text, "PC offline") == 0, "link failure focus");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::on_link_failure(nullptr, false);
+    CHECK(g_app_data.activity == ACTIVITY_ERROR && g_app_data.tokens.valid, "no message: only the activity");
+}
+
 int main() {
+    test_celebration_once_per_reset();
+    test_error_to_activity_and_focus();
     test_boot_and_wifi();
     test_idle_and_thresholds();
     test_activity_states();

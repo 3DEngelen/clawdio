@@ -140,6 +140,12 @@ firmware_dialect_compile() {
     tu="$OUT/dialect_${board}_state_transition.cpp"
     printf '#include "state_transition.h"\n' > "$tu"
     "$CXX" "${flags[@]}" -I src/state "$tu" -o "$tu.o" || { echo "gnu++11 failed: $board state_transition.h"; rc=1; }
+    # Headers the API client now includes for the policy it no longer owns (#80).
+    for h in state_machine accounts; do
+      tu="$OUT/dialect_${board}_$h.cpp"
+      printf '#include "%s.h"\n' "$h" > "$tu"
+      "$CXX" "${flags[@]}" -I src/state "$tu" -o "$tu.o" || { echo "gnu++11 failed: $board $h.h"; rc=1; }
+    done
     # board_layout.h is reached through config.h; include it directly as well.
     tu="$OUT/dialect_${board}_board_layout.cpp"
     printf '#include "board_layout.h"\n' > "$tu"

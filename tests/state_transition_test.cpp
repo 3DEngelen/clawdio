@@ -9,6 +9,7 @@
 #include "../src/config/config.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static int g_checks = 0, g_failed = 0;
 #define CHECK(cond, ...) do { g_checks++; if (!(cond)) { g_failed++; printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -164,7 +165,34 @@ static void test_unknown_usage_never_decides() {
     CHECK(transition_evaluate(st, in, 0, rng).next == STATE_SAD, "a known 85 percent is SAD");
 }
 
+// What the API client reports and the rules decide (#80): the Activity for an error code,
+// the code an account without one gets, and when a Weekly window reset is seen.
+static void test_reading_policy() {
+    CHECK(transition_reading_activity(ACTIVITY_IDLE, "rate_limit") == ACTIVITY_RATE_LIMIT, "rate_limit");
+    CHECK(transition_reading_activity(ACTIVITY_IDLE, "token_expired") == ACTIVITY_LOGIN_REQUIRED, "token_expired");
+    CHECK(transition_reading_activity(ACTIVITY_IDLE, "no_token") == ACTIVITY_LOGIN_REQUIRED, "no_token");
+    CHECK(transition_reading_activity(ACTIVITY_IDLE, "E42") == ACTIVITY_ERROR, "any other code is an error");
+    CHECK(transition_reading_activity(ACTIVITY_IDLE, "") == ACTIVITY_IDLE, "no error: idle stays idle");
+    // Local Activity beats an error.
+    CHECK(transition_reading_activity(ACTIVITY_THINKING, "rate_limit") == ACTIVITY_THINKING, "work beats error");
+    CHECK(transition_reading_activity(ACTIVITY_DONE, "no_token") == ACTIVITY_DONE, "done beats error");
+
+    CHECK(strcmp(transition_missing_error(false, false, false), "no_token") == 0, "logged-out account 2 needs login");
+    CHECK(transition_missing_error(false, false, true)[0] == '\0', "stale is just no data yet");
+    CHECK(transition_missing_error(false, true, false)[0] == '\0', "valid account has no error");
+    CHECK(transition_missing_error(true, false, false)[0] == '\0', "account 1 gets no default");
+
+    // Weekly window reset: the Displayed account's Session or Weekly fell from >= 20 to < 10.
+    CHECK(transition_weekly_reset_seen(true, 20, 9, 50, 50), "session reset");
+    CHECK(transition_weekly_reset_seen(true, 50, 50, 20, 9), "weekly reset");
+    CHECK(!transition_weekly_reset_seen(true, 19, 0, 19, 0), "was not high enough");
+    CHECK(!transition_weekly_reset_seen(true, 30, 10, 30, 10), "not low enough");
+    CHECK(!transition_weekly_reset_seen(false, 90, 0, 90, 0), "the hidden account never celebrates (ADR 0003)");
+    CHECK(!transition_weekly_reset_seen(true, 0, 0, 0, 0), "unchanged low reading");
+}
+
 int main() {
+    test_reading_policy();
     test_time_and_dice_are_inputs();
     test_requests_are_data();
     test_enter_bookkeeping();

@@ -1,6 +1,8 @@
 #include "state_transition.h"
 #include "../config/config.h"
 
+#include <string.h>
+
 // =============================================================
 // State transition rules - see state_transition.h. No Arduino, no engines.
 // =============================================================
@@ -325,4 +327,23 @@ transition_enter_plan_t transition_enter(transition_state_t &st, app_state_t nex
         plan.play = map->primary_anim;
     }
     return plan;
+}
+
+// --- Reading policy (#80) ---
+activity_t transition_reading_activity(activity_t reported, const char *err) {
+    // Priority: local Activity > error > idle.
+    if (reported != ACTIVITY_IDLE || err == nullptr || err[0] == '\0') return reported;
+    if (strcmp(err, "rate_limit") == 0) return ACTIVITY_RATE_LIMIT;
+    if (strcmp(err, "token_expired") == 0 || strcmp(err, "no_token") == 0) return ACTIVITY_LOGIN_REQUIRED;
+    return ACTIVITY_ERROR;
+}
+
+const char *transition_missing_error(bool primary, bool valid, bool stale) {
+    return (!primary && !valid && !stale) ? "no_token" : "";
+}
+
+bool transition_weekly_reset_seen(bool displayed, uint8_t prev_session, uint8_t session,
+                                  uint8_t prev_weekly, uint8_t weekly) {
+    if (!displayed) return false;
+    return (prev_session >= 20 && session < 10) || (prev_weekly >= 20 && weekly < 10);
 }

@@ -80,52 +80,31 @@ static void _copy_str(char *dst, size_t n, const char *src) {
     dst[n - 1] = '\0';
 }
 
-// Applies one parsed account to its slot. Fields the payload omits keep their
-// last value, except err and activity, which are re-derived on every poll.
+// Writes one parsed account's raw readings into its slot. Fields the payload omits keep
+// their last value. What the reading means (Activity for an error code, Celebration on a
+// Weekly window reset) is the state machine's: on_account_reading().
 static void _apply_account(uint8_t index, const status_account_t &p) {
     account_t &a = Accounts::slot(index);
-    const bool shown = (index == Accounts::displayed());
+    const uint8_t prev_session = a.session_pct, prev_weekly = a.weekly_pct;
 
-    if (p.has_s) {
-        if (shown && a.session_pct >= 20 && p.s < 10) g_app_data.weekly_reset = true;
-        a.session_pct = p.s;
-    }
+    if (p.has_s) a.session_pct = p.s;
     if (p.has_sr) a.session_reset_min = p.sr;
-    if (p.has_w) {
-        if (shown && a.weekly_pct >= 20 && p.w < 10) g_app_data.weekly_reset = true;
-        a.weekly_pct = p.w;
-    }
+    if (p.has_w) a.weekly_pct = p.w;
     if (p.has_wr) a.weekly_reset_min = p.wr;
     if (p.has_ok) a.valid = p.ok;
     if (p.has_st) a.stale = p.st;
     if (p.has_lbl) _copy_str(a.label, sizeof(a.label), p.lbl);
 
-    // Error code, sent for both accounts. An older daemon sends none for account 2, so a logged-out
-    // or missing account (not ok, not merely stale) reads as login required;
-    // not ok but stale is just "no data yet".
     a.err[0] = '\0';
-    if (p.has_err) {
-        _copy_str(a.err, sizeof(a.err), p.err);
-    } else if (index != 0 && !a.valid && !a.stale) {
-        strcpy(a.err, "no_token");
-    }
+    if (p.has_err) _copy_str(a.err, sizeof(a.err), p.err);
 
     // Usage-source health. Absent from old daemons: the slot keeps "" and
     // nothing about the display changes.
     if (p.has_pi) a.poll_sec = p.pi;
     if (p.has_hs) _copy_str(a.hs, sizeof(a.hs), p.hs);
 
-    // Priority: Local Activity > Error > Idle
     a.activity = p.act;
-    if (a.activity == ACTIVITY_IDLE && a.err[0] != '\0') {
-        if (strcmp(a.err, "rate_limit") == 0) {
-            a.activity = ACTIVITY_RATE_LIMIT;
-        } else if (strcmp(a.err, "token_expired") == 0 || strcmp(a.err, "no_token") == 0) {
-            a.activity = ACTIVITY_LOGIN_REQUIRED;
-        } else {
-            a.activity = ACTIVITY_ERROR;
-        }
-    }
+    StateMachine::on_account_reading(index, index == Accounts::displayed(), a, prev_session, prev_weekly, p.has_err);
 }
 
 bool ApiClient::fetch_status() {
@@ -136,8 +115,7 @@ bool ApiClient::fetch_status() {
     
     if (_dynamic_endpoint.length() == 0) {
         if (!discover_server()) {
-            strncpy(g_app_data.last_error, I18n::tr(S_PC_OFFLINE), sizeof(g_app_data.last_error));
-            g_app_data.activity = ACTIVITY_ERROR;
+            StateMachine::on_link_failure(I18n::tr(S_PC_OFFLINE), false);
             Accounts::set_link_ok(false);
             return false;
         }
@@ -151,9 +129,7 @@ bool ApiClient::fetch_status() {
     if (httpCode != HTTP_CODE_OK) {
         LOG_API("HTTP error: %d", httpCode);
         _http.end();
-        g_app_data.tokens.valid = false;
-        strncpy(g_app_data.last_error, I18n::tr(S_DAEMON_OFFLINE), sizeof(g_app_data.last_error));
-        g_app_data.activity = ACTIVITY_ERROR;
+        StateMachine::on_link_failure(I18n::tr(S_DAEMON_OFFLINE), true);
         Accounts::set_link_ok(false);
         DisplayEngine::update_notification(I18n::tr(S_DAEMON_OFFLINE));
         return false;
@@ -166,7 +142,7 @@ bool ApiClient::fetch_status() {
     status_payload_t sp;
     if (!parse_status_payload(payload.c_str(), payload.length(), sp)) {
         LOG_API("Status payload is not a JSON object");
-        g_app_data.activity = ACTIVITY_ERROR;
+        StateMachine::on_link_failure(nullptr, false);
         Accounts::set_link_ok(false);
         return false;
     }
