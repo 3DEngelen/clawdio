@@ -132,6 +132,8 @@ def main():
     # Relay the saved Device language (None = the Device's own setting, left out
     # of the payload) right away, so the firmware gets it on its very first poll.
     controller.set_device_settings(gui_settings.load_device_settings())
+    # The USB sender runs only if enabled in the settings (the CLI's --usb/--usb-port).
+    controller.set_usb_settings(gui_settings.load_usb_settings())
 
     main_window = MainWindow(controller)
     tray = TrayIcon(controller, main_window, app)

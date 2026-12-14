@@ -98,6 +98,16 @@ Each item has an expected result; paste results into the PR. Capture one serial 
    - [x] Touch wakes the sleeping screen and does not also swap.
    - [x] Touch is ignored in focus mode and with one account. One account ignores swipes and header taps (verified on device). Focus mode is covered by the unit tests; on device, a touch on the sleeping screen only wakes.
 
+8. **USB transport** (not yet run on a device; the Daemon side is `--usb` or the GUI's USB transport setting)
+   - [ ] No WiFi configured: the setup portal opens, "use USB instead" saves and restarts, and the Device shows data from the Daemon with no WiFi connecting or failed screen.
+   - [ ] Unplug and replug the cable with the Daemon running: the Device goes offline, then shows live data again within a few seconds of replug, with no restart of either side.
+   - [ ] Opening the port (starting the Daemon or its USB setting) does not reset the board: no reboot, the screen keeps its state (DTR/RTS stay low).
+   - [ ] Two accounts: both are delivered over USB; swipe and header tap swap the displayed account, and `a2` updates.
+   - [ ] Stop the Daemon (or unplug): after about 15 s the offline message ("NO DATA") appears on screen; start it again and it recovers on its own.
+   - [ ] Switching back to WiFi: hold a finger on the screen during the boot logo; the Device boots in WiFi mode and finds the daemon over UDP/HTTP.
+   - [ ] GUI: tick/untick "Send status over USB" and change the port: the sender starts, retargets and stops as set, the choice survives a GUI restart, and the CH9102 ID matches in auto-detect (confirm VID 0x1A86 / PID 0x55D4 in Device Manager; else use the explicit port).
+   - [ ] WiFi mode unchanged: with the transport on WiFi (and the Daemon's USB setting off), items 1 to 7 still behave as before.
+
 For repeatable daemon testing, a mock daemon (about 40 lines of Python: HTTP `/api/status` on 52943, UDP responder on 52944) is described in the [emulator research](https://github.com/3DEngelen/clawdio/blob/research/emulator-testing/research/emulator-testing.md).
 
 ## Accounts and touch (v1, revised 2026-12-12)

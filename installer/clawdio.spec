@@ -91,6 +91,14 @@ a = Analysis(
         "credentials",
         "collector",
         "jsonl_watcher",
+        "serial_sender",
+        "usb_settings",
+        # --- pyserial (USB transport): the Windows port enumeration/driver modules are
+        # picked per platform inside the package, so list them explicitly ---
+        "serial",
+        "serial.tools.list_ports",
+        "serial.tools.list_ports_windows",
+        "serial.serialwin32",
         # --- misc runtime deps used by requirements.txt ---
         "dotenv",
         "requests",
