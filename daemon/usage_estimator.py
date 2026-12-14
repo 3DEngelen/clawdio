@@ -4,7 +4,7 @@ JSONL session transcripts (~/.claude/projects/**/*.jsonl).
 
 Why this exists
 ----------------
-`collector.ClaudeCollector.fetch_usage()` gets the *real* session (5h) and
+The Usage source's fetch gets the *real* session (5h) and
 weekly (7d) utilization percentages straight from Anthropic's rate-limit
 response headers. Those percentages come from a proprietary, weighted
 formula (varies by model, cache-hit mix, etc.) that we simply cannot
@@ -216,7 +216,7 @@ class UsageEstimator:
         Record a calibration point from a real, successful (clean, non-
         erroring) API fetch.
 
-        `data` is the dict returned by ClaudeCollector.fetch_usage() on
+        `data` is the reading of an ok FetchOutcome on
         success: {"s": int 0-100, "w": int 0-100, "sr": minutes-until-
         session-reset, "wr": minutes-until-weekly-reset}.
         """

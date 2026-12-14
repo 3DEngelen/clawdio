@@ -5,6 +5,7 @@ import pytest
 
 import status_payload
 import usage_sources as us
+from fetch_outcome import FetchOutcome as O
 from usage_sources import OAuthUsageSource, UsageSourceSelector, parse_oauth_usage
 
 NOW = 1_800_000_000.0
@@ -68,18 +69,17 @@ def patch_get(monkeypatch, resp, calls=None):
 def test_oauth_source_request_shape_and_data(monkeypatch):
     calls = []
     patch_get(monkeypatch, Resp(200, HEALTHY), calls)
-    data, wait = OAuthUsageSource("tok").fetch_usage()
+    out = OAuthUsageSource("tok").fetch()
     url, headers = calls[0]
     assert url == us.USAGE_URL and headers["anthropic-beta"] == "oauth-2025-04-20"
     assert not headers["User-Agent"].startswith("claude-code")
-    assert set(data) == {"s", "w", "sr", "wr"} and wait == 0
+    assert out.kind == "ok" and out.source == "oauth" and set(out.reading) == {"s", "w", "sr", "wr"}
 
 
 def test_oauth_401_is_token_expired_without_refresh(monkeypatch):
     calls = []
     patch_get(monkeypatch, Resp(401), calls)
-    data, _ = OAuthUsageSource("tok").fetch_usage()
-    assert data == {"error": "token_expired"}
+    assert OAuthUsageSource("tok").fetch().kind == "expired"
     assert [c[0] for c in calls] == [us.USAGE_URL]  # nothing else was called
 
 
@@ -89,32 +89,37 @@ class Msg:
     def __init__(self, token):
         pass
 
-    def fetch_usage(self):
+    def fetch(self):
         Msg.calls += 1
-        return {"s": 5, "w": 6, "sr": 7, "wr": 8}, 0
+        return O.ok({"s": 5, "w": 6, "sr": 7, "wr": 8}, "msg")
+
+
+GOOD_PRIMARY = O.ok({"s": 1, "w": 2, "sr": 3, "wr": 4}, "oauth")
 
 
 class Primary:
-    result, failure, calls = None, None, 0
-    failure_class, schema_sample = "auth_403", None
+    outcome, calls, schema_sample = GOOD_PRIMARY, 0, None
 
     def __init__(self, token):
-        self.last_failure = None
-        self.last_failure_class = None
         self.schema_sample = Primary.schema_sample
 
-    def fetch_usage(self):
+    def fetch(self):
         Primary.calls += 1
-        self.last_failure = Primary.failure
-        self.last_failure_class = Primary.failure_class if Primary.failure else None
-        return Primary.result, 0
+        return Primary.outcome
+
+
+def hard(cls="auth_403"):
+    return O.unreachable(cls, 60)
+
+
+def soft():
+    return O.unreachable("network", 60)
 
 
 @pytest.fixture(autouse=True)
 def reset():
     Msg.calls = Primary.calls = 0
-    Primary.result, Primary.failure = {"s": 1, "w": 2, "sr": 3, "wr": 4}, None
-    Primary.failure_class, Primary.schema_sample = "auth_403", None
+    Primary.outcome, Primary.schema_sample = GOOD_PRIMARY, None
 
 
 def selector(mode="auto", clock=lambda: NOW):
@@ -122,43 +127,43 @@ def selector(mode="auto", clock=lambda: NOW):
 
 
 def test_auto_healthy_primary_makes_no_message_request():
-    data, _ = selector().make("t").fetch_usage()
-    assert data["s"] == 1 and Msg.calls == 0
+    out = selector().fetch("t")
+    assert out.reading["s"] == 1 and Msg.calls == 0
 
 
 def test_auto_hard_failure_falls_back_and_probes_primary_every_poll():
-    Primary.result, Primary.failure = None, "hard"
+    Primary.outcome = hard()
     sel = selector()
-    data, _ = sel.make("t").fetch_usage()
-    assert data == {"s": 5, "w": 6, "sr": 7, "wr": 8}
-    sel.make("t").fetch_usage()
+    out = sel.fetch("t")
+    assert out.reading == {"s": 5, "w": 6, "sr": 7, "wr": 8} and out.source == "msg"
+    sel.fetch("t")
     assert Primary.calls == 2 and Msg.calls == 2   # recovery probe = primary retried each poll
 
 
 def test_auto_returns_to_primary_on_its_own_after_recovery():
-    Primary.result, Primary.failure = None, "hard"
+    Primary.outcome = hard()
     sel = selector()
-    sel.make("t").fetch_usage()
+    sel.fetch("t")
     assert sel.health.state == "degraded"
-    Primary.result, Primary.failure = {"s": 9, "w": 9, "sr": 9, "wr": 9}, None
-    assert sel.make("t").fetch_usage()[0]["s"] == 9
+    Primary.outcome = O.ok({"s": 9, "w": 9, "sr": 9, "wr": 9}, "oauth")
+    assert sel.fetch("t").reading["s"] == 9
     assert sel.health.state == "ok" and sel.health.source == "oauth"
 
 
 def test_auto_token_expired_and_rate_limit_do_not_fall_back():
-    Primary.result = {"error": "token_expired"}
-    assert selector().make("t").fetch_usage()[0] == {"error": "token_expired"}
+    Primary.outcome = O.expired(60)
+    assert selector().fetch("t").kind == "expired"
     assert Msg.calls == 0
 
 
 def test_message_mode_never_touches_primary():
-    selector("message").make("t").fetch_usage()
+    selector("message").fetch("t")
     assert Primary.calls == 0 and Msg.calls == 1
 
 
 def test_oauth_mode_never_falls_back():
-    Primary.result, Primary.failure = None, "hard"
-    assert selector("oauth").make("t").fetch_usage()[0] is None
+    Primary.outcome = hard()
+    assert selector("oauth").fetch("t").kind == "unreachable"
     assert Msg.calls == 0
 
 
@@ -173,7 +178,6 @@ def test_env_flag_and_default(monkeypatch):
 
 def test_poller_default_sources_fall_back_and_publish_same_shape(monkeypatch):
     import daemon
-    import server
     from accounts import Account
     from test_poller import FakeWatcher
 
@@ -183,7 +187,7 @@ def test_poller_default_sources_fall_back_and_publish_same_shape(monkeypatch):
                              token_fn=lambda: "t")
     p.usage_source.message_cls = Msg
     assert p.fetch() is True
-    body = server.app.test_client().get("/api/status").get_json()
+    body = status_payload.default.snapshot()
     assert (body["s"], body["w"], body["sr"], body["wr"], body["src"], body["hs"]) == (5, 6, 7, 8, "msg", "deg")
 
 
@@ -191,7 +195,7 @@ def test_poller_default_sources_fall_back_and_publish_same_shape(monkeypatch):
 
 def test_healthy_primary_is_ok_oauth():
     sel = selector()
-    sel.make("t").fetch_usage()
+    sel.fetch("t")
     h = sel.health
     assert (h.state, h.source, h.failures, h.last_failure_class) == ("ok", "oauth", 0, None)
     assert h.last_success == NOW
@@ -199,60 +203,60 @@ def test_healthy_primary_is_ok_oauth():
 
 @pytest.mark.parametrize("cls", ["auth_403", "not_found", "schema_changed", "network"])
 def test_primary_failure_with_working_fallback_is_degraded(cls):
-    Primary.result, Primary.failure, Primary.failure_class = None, "hard", cls
+    Primary.outcome = hard(cls)
     sel = selector()
-    data, _ = sel.make("t").fetch_usage()
-    assert data["s"] == 5
+    sel.soft_fallback_after = 1  # "network" is a soft failure; fall back at once
+    assert sel.fetch("t").reading["s"] == 5
     h = sel.health
     assert (h.state, h.source, h.last_failure_class) == ("degraded", "msg", cls)
     assert h.failures == 1
-    sel.make("t").fetch_usage()
+    sel.fetch("t")
     assert sel.health.failures == 2
 
 
 def test_message_mode_is_ok_not_degraded():
     sel = selector("message")
-    sel.make("t").fetch_usage()
+    sel.fetch("t")
     assert (sel.health.state, sel.health.source) == ("ok", "msg")
 
 
 def test_nothing_working_is_down_with_cause():
-    Primary.result, Primary.failure, Primary.failure_class = None, "hard", "not_found"
+    Primary.outcome = hard("not_found")
     sel = selector()
-    sel.message_cls = lambda t: type("M", (), {"fetch_usage": lambda self: (None, 60)})()
-    assert sel.make("t").fetch_usage()[0] is None
+    sel.message_cls = lambda t: type("M", (), {"fetch": lambda self: O.unreachable("network", 60)})()
+    assert sel.fetch("t").kind == "unreachable"
     assert (sel.health.state, sel.health.last_failure_class) == ("down", "not_found")
 
 
 def test_token_expired_is_down_token_expired():
-    Primary.result = {"error": "token_expired"}
+    Primary.outcome = O.expired(60)
     sel = selector()
-    sel.make("t").fetch_usage()
+    sel.fetch("t")
     assert (sel.health.state, sel.health.last_failure_class) == ("down", "token_expired")
 
 
 def test_rate_limit_is_down_rate_limited():
-    Primary.result = {"error": "rate_limit", "wait": 90}
+    Primary.outcome = O.rate_limited(90)
     sel = selector()
-    sel.make("t").fetch_usage()
+    sel.fetch("t")
     assert (sel.health.state, sel.health.last_failure_class) == ("down", "rate_limited")
 
 
 def test_gated_message_probe_keeps_primary_cause():
-    Primary.result, Primary.failure, Primary.failure_class = None, "hard", "auth_403"
+    Primary.outcome = hard("auth_403")
     sel = selector()
     sel.message_gate = lambda: False
-    sel.make("t").fetch_usage()
+    sel.fetch("t")
     assert (sel.health.state, sel.health.last_failure_class) == ("down", "auth_403")
 
 
 def test_state_changes_are_logged_once(caplog):
     import logging
     caplog.set_level(logging.INFO)
-    Primary.result, Primary.failure = None, "hard"
+    Primary.outcome = hard()
     sel = selector()
-    sel.make("t").fetch_usage()
-    sel.make("t").fetch_usage()
+    sel.fetch("t")
+    sel.fetch("t")
     changes = [r for r in caplog.records if "Usage source health" in r.getMessage()]
     assert len(changes) == 1 and "degraded" in changes[0].getMessage()
 
@@ -260,11 +264,11 @@ def test_state_changes_are_logged_once(caplog):
 def test_schema_sample_logged_once(caplog):
     import logging
     caplog.set_level(logging.WARNING)
-    Primary.result, Primary.failure, Primary.failure_class = None, "hard", "schema_changed"
+    Primary.outcome = hard("schema_changed")
     Primary.schema_sample = '{"five_hour": "str"}'
     sel = selector()
-    sel.make("t").fetch_usage()
-    sel.make("t").fetch_usage()
+    sel.fetch("t")
+    sel.fetch("t")
     assert sum('{"five_hour": "str"}' in r.getMessage() for r in caplog.records) == 1
 
 
@@ -278,25 +282,27 @@ def test_http_failure_classes(monkeypatch):
     for status, cls in ((403, "auth_403"), (404, "not_found"), (500, "network")):
         patch_get(monkeypatch, Resp(status))
         src = OAuthUsageSource("t")
-        assert src.fetch_usage()[0] is None and src.last_failure_class == cls
+        out = src.fetch()
+        assert (out.kind, out.failure_class) == ("unreachable", cls) and out.reading is None
     patch_get(monkeypatch, Exception("boom"))
-    src = OAuthUsageSource("t")
-    src.fetch_usage()
-    assert src.last_failure_class == "network"
+    out = OAuthUsageSource("t").fetch()
+    assert (out.kind, out.failure_class, out.offline) == ("unreachable", "network", True)
 
 
 def test_missing_five_hour_is_schema_changed_not_zero(monkeypatch):
     patch_get(monkeypatch, Resp(200, {"seven_day": {"utilization": 3, "resets_at": None}}))
     src = OAuthUsageSource("t")
-    data, _ = src.fetch_usage()
-    assert data is None and src.last_failure_class == "schema_changed" and src.schema_sample
+    out = src.fetch()
+    assert (out.kind, out.failure_class) == ("unreachable", "schema_changed")
+    assert out.reading is None and src.schema_sample
 
 
 def test_retyped_utilization_is_schema_changed(monkeypatch):
     body = dict(HEALTHY, five_hour={"utilization": "41", "resets_at": iso(5)})
     patch_get(monkeypatch, Resp(200, body))
     src = OAuthUsageSource("t")
-    assert src.fetch_usage()[0] is None and src.last_failure_class == "schema_changed"
+    out = src.fetch()
+    assert (out.kind, out.failure_class) == ("unreachable", "schema_changed")
 
 
 def _poller(index=0, token="t", prompt=True):
@@ -308,8 +314,7 @@ def _poller(index=0, token="t", prompt=True):
 
 
 def _status():
-    import server
-    return server.app.test_client().get("/api/status").get_json()
+    return status_payload.default.snapshot()
 
 
 def test_forced_403_end_to_end_keeps_readings_flowing(monkeypatch):
@@ -339,24 +344,24 @@ def test_poller_no_token_is_down():
 
 
 def test_single_soft_failure_does_not_fall_back_yet():
-    Primary.result, Primary.failure, Primary.failure_class = None, "soft", "network"
+    Primary.outcome = soft()
     sel = selector()
-    assert sel.make("t").fetch_usage()[0] is None
+    assert sel.fetch("t").kind == "unreachable"
     assert Msg.calls == 0
 
 
 def test_repeated_soft_failures_fall_back_and_a_success_resets_the_count():
-    Primary.result, Primary.failure, Primary.failure_class = None, "soft", "network"
+    Primary.outcome = soft()
     sel = selector()
     for _ in range(sel.soft_fallback_after - 1):
-        sel.make("t").fetch_usage()
-    Primary.result, Primary.failure = {"s": 1, "w": 2, "sr": 3, "wr": 4}, None
-    sel.make("t").fetch_usage()                      # success: count restarts
-    Primary.result, Primary.failure = None, "soft"
+        sel.fetch("t")
+    Primary.outcome = GOOD_PRIMARY
+    sel.fetch("t")                      # success: count restarts
+    Primary.outcome = soft()
     for _ in range(sel.soft_fallback_after - 1):
-        sel.make("t").fetch_usage()
+        sel.fetch("t")
     assert Msg.calls == 0
-    assert sel.make("t").fetch_usage()[0] == {"s": 5, "w": 6, "sr": 7, "wr": 8}
+    assert sel.fetch("t").reading == {"s": 5, "w": 6, "sr": 7, "wr": 8}
 
 
 def test_message_mode_skipped_probe_is_not_a_health_failure():
@@ -377,14 +382,14 @@ def test_fetch_returns_ok_outcome_and_updates_health():
 
 
 def test_fetch_maps_each_failure_to_one_outcome():
-    Primary.result, Primary.failure, Primary.failure_class = None, "hard", "schema_changed"
+    Primary.outcome = hard("schema_changed")
     sel = selector("oauth")
     out = sel.fetch("t")
     assert (out.kind, out.failure_class) == ("unreachable", "schema_changed")
     assert sel.health.last_failure_class == "schema_changed"
-    Primary.result, Primary.failure = {"error": "token_expired"}, None
+    Primary.outcome = O.expired(60)
     assert sel.fetch("t").kind == "expired"
-    Primary.result = {"error": "rate_limit", "wait": 90}
+    Primary.outcome = O.rate_limited(90)
     out = sel.fetch("t")
     assert (out.kind, out.wait) == ("rate_limited", 90)
 
@@ -468,3 +473,18 @@ def test_probe_missing_reset_header_is_no_window_not_zero(monkeypatch):
     patch_post(monkeypatch, Resp(200, headers=headers))
     out = message_selector().fetch("t")
     assert out.kind == "ok" and out.reading["sr"] == -1 and out.reading["s"] == 25
+
+
+def test_probe_rate_limit_honours_retry_after_and_offline_is_marked(monkeypatch):
+    headers = dict(FULL_HEADERS, **{"retry-after": "120"})
+    del headers["anthropic-ratelimit-unified-5h-utilization"]
+    patch_post(monkeypatch, Resp(429, headers=headers))
+    out = message_selector().fetch("t")
+    assert (out.kind, out.wait) == ("rate_limited", 120.0)
+    assert out.reading["s"] == 100
+
+    def boom(*a, **k):
+        raise OSError("offline")
+    monkeypatch.setattr(collector.requests, "post", boom)
+    out = message_selector().fetch("t")
+    assert (out.kind, out.offline) == ("unreachable", True)

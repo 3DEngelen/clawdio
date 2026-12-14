@@ -2,15 +2,14 @@ import requests
 import time
 import logging
 
+from fetch_outcome import FetchOutcome
+
 USER_AGENT = "clawdio-daemon/0.1"
-# Returned as the wait when a request never reached the server (offline, DNS,
-# timeout). The poller retries these soon instead of climbing the backoff ladder.
-class ConnectionWait(float):
-    """A wait that marks a connection error. Detected by type, not value, so a
-    real Retry-After of 10 s is never mistaken for being offline."""
 
-
-CONNECTION_ERROR_WAIT = ConnectionWait(10)
+# Suggested retry when a request never reached the server (offline, DNS,
+# timeout). The outcome is also marked `offline`, so the poller retries soon
+# instead of climbing the backoff ladder.
+CONNECTION_ERROR_WAIT = 10
 API_URL = "https://api.anthropic.com/v1/messages"
 PAYLOAD = {
     "model": "claude-haiku-4-5-20251001",
@@ -32,17 +31,14 @@ class ClaudeCollector:
             "Authorization": f"Bearer {self.token}"
         }
 
-        self.last_failure_class = None  # "schema_changed" when the headers were unusable
-
     def __repr__(self):
         return "ClaudeCollector(token=<redacted>)"
 
-    def fetch_usage(self):
+    def fetch(self):
         """
         Calls Anthropic API and extracts rate limit headers.
-        Returns (data_dict, retry_after_seconds)
+        Returns a FetchOutcome; a missing usage header is never a 0% reading.
         """
-        self.last_failure_class = None
         try:
             resp = requests.post(API_URL, json=PAYLOAD, headers=self.headers, timeout=20)
             
@@ -59,11 +55,11 @@ class ClaudeCollector:
                 logging.warning(f"Rate limited (429). Retry after {wait_sec}s.")
             elif resp.status_code == 401:
                 logging.error("Token expired (401). Please run 'claude login'.")
-                return {"error": "token_expired"}, 60
+                return FetchOutcome.expired(60)
             elif resp.status_code >= 400 and not is_429:
                 logging.error(f"HTTP Error {resp.status_code}: {resp.text}")
-                return None, 60
-                
+                return FetchOutcome.unreachable("network", 60)
+
             # Parse headers
             now = time.time()
             
@@ -94,13 +90,11 @@ class ClaudeCollector:
             if s_pct is None or w_pct is None:
                 logging.warning("Missing or unreadable rate-limit headers in response.")
                 if is_429:
-                    payload = {"error": "rate_limit", "wait": wait_sec}
+                    reading = None
                     if wait_sec > 60:
-                        payload["s"] = 100
-                        payload["sr"] = int((wait_sec + 59) // 60)
-                    return payload, wait_sec
-                self.last_failure_class = "schema_changed"
-                return None, 60
+                        reading = {"s": 100, "sr": int((wait_sec + 59) // 60)}
+                    return FetchOutcome.rate_limited(wait_sec, reading)
+                return FetchOutcome.unreachable("schema_changed", 60)
                 
             data = {
                 "s": s_pct,
@@ -110,16 +104,16 @@ class ClaudeCollector:
             }
             
             if is_429:
-                # If we are rate limited because of token usage, tell the ESP32 to show the Overloaded animation
-                if data["s"] >= 100 or data["w"] >= 100:
-                    data["error"] = "rate_limit"
-                # Back off regardless of why we got 429
+                # Rate limited because of token usage: report it so the ESP32 shows
+                # the Overloaded animation. Otherwise the readings stand as-is.
                 logging.info(f"DEBUG Returning 429 Data: {data}")
-                return data, wait_sec
-                
+                if data["s"] >= 100 or data["w"] >= 100:
+                    return FetchOutcome.rate_limited(wait_sec, data)
+                return FetchOutcome.ok(data, "msg")
+
             logging.info(f"DEBUG Returning 200 Data: {data}")
-            return data, 0
-            
+            return FetchOutcome.ok(data, "msg")
+
         except Exception as e:
             logging.error(f"Error fetching usage: {e}")
-            return None, CONNECTION_ERROR_WAIT
+            return FetchOutcome.unreachable("network", CONNECTION_ERROR_WAIT, offline=True)
