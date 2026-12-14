@@ -103,6 +103,8 @@ The daemon can serve up to two Claude accounts (for example personal and work) i
 
 With one account the JSON is the same as before (no `lbl`, no `a2`). A logged-out or failing second account shows `"ok": false` in `a2` only. Mock-daemon testing: serve the payload above from `/api/status` to exercise the `a2` case.
 
+**Changing the Status payload.** Three places move together: the payload module (`daemon/status_payload.py`, the only place that knows the wire keys), the firmware parser (`src/api/status_payload.cpp`) and the golden fixtures (`tests/fixtures/status/`). Callers (poller, GUI controller, CLI) pass typed facts to the module and never write keys; the tray and CLI status read the module's `snapshot()`, so they show exactly what the Device gets. Both the daemon tests and the firmware host test check the same fixtures, so drift fails CI.
+
 Tests: `uv run pytest` from this folder.
 
 ---
