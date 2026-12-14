@@ -131,14 +131,7 @@ def main():
     controller.start()
     # Relay the saved Device language (None = the Device's own setting, left out
     # of the payload) right away, so the firmware gets it on its very first poll.
-    controller.set_language(gui_settings.get_device_language())
-    # Same idea, for the usage-% thresholds (Settings page): relay the saved
-    # values right away instead of waiting for the user to touch the sliders.
-    controller.set_token_thresholds(
-        gui_settings.get_token_warning_pct(),
-        gui_settings.get_token_low_pct(),
-        gui_settings.get_token_critical_pct(),
-    )
+    controller.set_device_settings(gui_settings.load_device_settings())
 
     main_window = MainWindow(controller)
     tray = TrayIcon(controller, main_window, app)

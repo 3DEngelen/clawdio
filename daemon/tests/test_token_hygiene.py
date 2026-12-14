@@ -21,8 +21,8 @@ def test_no_request_sends_claude_code_user_agent(monkeypatch):
                         lambda url, json=None, headers=None, timeout=None: seen.append(headers) or Resp(500))
     monkeypatch.setattr(us.requests, "get",
                         lambda url, headers=None, timeout=None: seen.append(headers) or Resp(500))
-    collector.ClaudeCollector(SECRET).fetch_usage()
-    us.OAuthUsageSource(SECRET).fetch_usage()
+    collector.ClaudeCollector(SECRET).fetch()
+    us.OAuthUsageSource(SECRET).fetch()
     assert len(seen) == 2
     for h in seen:
         assert h["User-Agent"].startswith("clawdio-daemon/")
@@ -36,15 +36,15 @@ def test_token_never_in_logs_or_repr(monkeypatch, caplog):
     monkeypatch.setattr(us.requests, "get", boom)
     caplog.set_level(logging.DEBUG)
     c, s = collector.ClaudeCollector(SECRET), us.OAuthUsageSource(SECRET)
-    c.fetch_usage()
-    s.fetch_usage()
+    c.fetch()
+    s.fetch()
     monkeypatch.setattr(collector.requests, "post", lambda *a, **k: Resp(401))
     monkeypatch.setattr(us.requests, "get", lambda *a, **k: Resp(401))
-    c.fetch_usage()
-    s.fetch_usage()
+    c.fetch()
+    s.fetch()
     ok = Resp(200, {"anthropic-ratelimit-unified-5h-utilization": "0.4",
                     "anthropic-ratelimit-unified-7d-utilization": "0.1"})
     monkeypatch.setattr(collector.requests, "post", lambda *a, **k: ok)
-    c.fetch_usage()
+    c.fetch()
     assert SECRET not in caplog.text
     assert SECRET not in repr(c) + repr(s)

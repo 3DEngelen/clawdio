@@ -4,13 +4,16 @@ import logging
 from dotenv import load_dotenv
 import os
 
+import device_settings
+
 from credentials import get_claude_token
-from collector import ConnectionWait
+from fetch_outcome import DEFAULT_HOLD, EXPIRED, OK, RATE_LIMITED, SKIPPED
 from usage_sources import UsageSourceSelector
 from polling import PollPolicy
 import server
 import status_payload
 import discovery
+import ports
 from jsonl_watcher import JsonlWatcher
 from usage_estimator import UsageEstimator
 from accounts import Account, MAX_ACCOUNTS, display_labels, load_accounts
@@ -26,7 +29,7 @@ def bootstrap(port):
     """Starts the HTTP status server + UDP discovery responder. Safe to call once per process."""
     server_thread = threading.Thread(target=server.start_server, args=(port,), daemon=True)
     server_thread.start()
-    discovery.start_discovery_server(http_port=port, discovery_port=52944)
+    discovery.start_discovery_server(http_port=port, discovery_port=ports.DISCOVERY_PORT)
 
 class AccountPoller:
     """Everything the daemon tracks for ONE Claude account: its token, API
@@ -36,7 +39,7 @@ class AccountPoller:
     touches the other."""
 
     def __init__(self, account, index, poll_interval, watcher,
-                 token_fn=None, collector_factory=None, clock=time.time, poll_config=None,
+                 token_fn=None, usage_source=None, clock=time.time, poll_config=None,
                  payload=None):
         self.account = account
         self.slot = index + 1  # which Account of the Status payload this feeds
@@ -49,11 +52,12 @@ class AccountPoller:
         self.token_fn = token_fn or (lambda: get_claude_token(account.config_dir))
         # Source state (primary health, fallback skip window) is per account.
         self._tag = f"[{account.label}] " if index > 0 and account.label else ("[acct 2] " if index > 0 else "")
-        self.usage_sources = UsageSourceSelector(tag=self._tag)
-        # Window safety: a billed message probe only when it cannot start a 5h window.
-        self.usage_sources.message_gate = lambda: self.policy.message_allowed(
-            self.clock(), self._last_prompt_at())
-        self.collector_factory = collector_factory or self.usage_sources.make
+        if usage_source is None:
+            usage_source = UsageSourceSelector(tag=self._tag)
+            # Window safety: a billed message probe only when it cannot start a 5h window.
+            usage_source.message_gate = lambda: self.policy.message_allowed(
+                self.clock(), self._last_prompt_at())
+        self.usage_source = usage_source
         self.last_api_fetch_time = 0
         self.last_valid_data = None
         self.last_logged_activity = None
@@ -66,7 +70,7 @@ class AccountPoller:
 
     @property
     def health(self):
-        return self.usage_sources.health
+        return self.usage_source.health
 
     def _record_poll(self, now):
         """The next poll interval and, once a fetch has run, the Source health."""
@@ -102,71 +106,82 @@ class AccountPoller:
         token = self.token_fn()
         if not token:
             logging.error(f"{self._tag}No token found. Please run 'claude login'.")
-            self.health.failure("token_expired", down=True)
+            self.usage_source.record_expired()
             # Nothing was fetched, so hold briefly (long enough to stop the 1 s
             # tick spinning, short enough to notice a fresh `claude login`).
             now = self.clock()
-            self.policy.hold(now, 60)
+            self.policy.hold(now, DEFAULT_HOLD)
             self.payload.record_failure(self.slot, status_payload.NO_TOKEN)
             self._record_estimate()
             self._record_poll(now)
             return False
 
-        collector = self.collector_factory(token)
         logging.info(f"{self._tag}Fetching usage from API...")
-        data, wait_time = collector.fetch_usage()
+        outcome = self.usage_source.fetch(token)
 
         now = self.clock()
         self.last_api_fetch_time = now
         self.policy.record_attempt(now)
-
-        if data:
-            # We got data! Even if there's an error, pass the token percentages down
-            values = dict(session=data.get("s"), session_reset=data.get("sr"),
-                          weekly=data.get("w"), weekly_reset=data.get("wr"))
-            error = data.get("error")
-
-            if error == "rate_limit":
-                delay = self.policy.record_failure(now, max(wait_time or 0, data.get("wait") or 0))
-                logging.warning(f"{self._tag}API Rate limited. Backing off for {delay}s")
-                self.payload.record_reading(self.slot, **values)
-                self.payload.record_failure(self.slot, status_payload.RATE_LIMIT)
-                if "s" not in data:
-                    self._record_estimate()
-            elif error == "token_expired":
-                # A 401 costs nothing, so wait only briefly for a re-login.
-                self.policy.hold(now, wait_time if wait_time > 0 else 60)
-                self.payload.record_failure(self.slot, status_payload.TOKEN_EXPIRED)
-                self._record_estimate()
-            else:
-                self.policy.record_success(now, data)
-                self.payload.record_reading(self.slot, **values,
-                                            source=self.health.source or "api")
-                logging.info(f"{self._tag}API Updated: {data}")
-                # Clean, successful, non-erroring fetch -- this is exactly
-                # the "real" data point the estimator calibrates against.
-                self.usage_estimator.calibrate(data)
-
-            self._record_poll(now)
-            self.last_valid_data = data
-            return True
-
-        if self.usage_sources.probe_skipped:
-            # The window-safety gate skipped the billed probe: nothing failed,
-            # so wait a moment instead of climbing the backoff ladder.
-            self.policy.hold(now, wait_time or 60)
-        elif isinstance(wait_time, ConnectionWait):
-            # Offline, not rate limited: retry in a minute and do not climb the
-            # ladder, so data resumes soon after the network is back.
-            self.policy.hold(now, 60)
-        else:
-            self.policy.record_failure(now, wait_time)
-        if self.last_valid_data:
-            self.payload.record_stale(self.slot)
-        else:
-            self.payload.record_failure(self.slot, status_payload.API_ERROR)
+        self._apply(outcome, now)
         self._record_poll(now)
-        return False
+        return outcome.kind in (OK, RATE_LIMITED, EXPIRED)
+
+    def _apply(self, outcome, now):
+        """The decision table: each FetchOutcome kind -> Poll policy action,
+        typed Status payload record, and the Local estimate fallback."""
+        kind, reading = outcome.kind, outcome.reading
+        if reading or kind in (RATE_LIMITED, EXPIRED):
+            # As before: any answer from the source (even a login or rate-limit
+            # one without values) counts as data seen, so a later failure is Stale.
+            self.last_valid_data = reading or {"kind": kind}
+
+        if kind == OK:
+            self.policy.record_success(now, reading)
+            self.payload.record_reading(self.slot, **self._values(reading),
+                                        source=outcome.source)
+            logging.info(f"{self._tag}API Updated: {reading}")
+            # A clean fetch is exactly the "real" data point the estimator calibrates against.
+            self.usage_estimator.calibrate(reading)
+        elif kind == RATE_LIMITED:
+            delay = self.policy.record_failure(now, outcome.wait)
+            logging.warning(f"{self._tag}API Rate limited. Backing off for {delay}s")
+            self.payload.record_reading(self.slot, **self._values(reading or {}))
+            self.payload.record_failure(self.slot, status_payload.RATE_LIMIT)
+        elif kind == EXPIRED:
+            # A 401 costs nothing, so wait only briefly for a re-login.
+            self.policy.hold(now, outcome.wait if outcome.wait > 0 else DEFAULT_HOLD)
+            self.payload.record_failure(self.slot, status_payload.TOKEN_EXPIRED)
+        else:  # UNREACHABLE or SKIPPED: nothing was read
+            if kind == SKIPPED:
+                # The window-safety gate skipped the billed probe: nothing failed,
+                # so wait a moment instead of climbing the backoff ladder.
+                self.policy.hold(now, outcome.wait or DEFAULT_HOLD)
+            elif outcome.offline:
+                # Offline, not rate limited: retry in a minute and do not climb the
+                # ladder, so data resumes soon after the network is back.
+                self.policy.hold(now, DEFAULT_HOLD)
+            else:
+                self.policy.record_failure(now, outcome.wait)
+            if self.last_valid_data:
+                self.payload.record_stale(self.slot)
+            else:
+                self.payload.record_failure(self.slot, status_payload.API_ERROR)
+        if self._wants_estimate(outcome):
+            self._record_estimate()
+
+    @staticmethod
+    def _wants_estimate(outcome):
+        """The one rule for the Local estimate fallback: login is required, or a
+        rate limit came back without a session value."""
+        if outcome.kind == EXPIRED:
+            return True
+        return (outcome.kind == RATE_LIMITED
+                and not (outcome.reading and "s" in outcome.reading))
+
+    @staticmethod
+    def _values(reading):
+        return dict(session=reading.get("s"), session_reset=reading.get("sr"),
+                    weekly=reading.get("w"), weekly_reset=reading.get("wr"))
 
     def push_activity(self):
         activity = self.watcher.get_activity()
@@ -232,8 +247,8 @@ def main():
     load_dotenv()
 
     # Change default poll interval to 300s (5 min) to prevent 429
-    poll_interval = int(os.environ.get("CLAWDIO_POLL_INTERVAL", "300"))
-    port = int(os.environ.get("CLAWDIO_PORT", "52943"))
+    poll_interval = int(os.environ.get("CLAWDIO_POLL_INTERVAL", device_settings.DEFAULT_POLL_INTERVAL))
+    port = ports.configured_port()
 
     logging.info("=== ClawdIO Daemon ===")
     logging.info(f"API Polling interval: {poll_interval}s")

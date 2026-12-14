@@ -47,6 +47,7 @@ Install [uv](https://docs.astral.sh/uv/). Inside the `daemon/` folder, `uv run` 
 
 ```
 uv run python cli.py             # Terminal CLI (Rich)
+uv run python cli.py --settings   # print the Device settings and their validity
 uv run python gui/app_gui.py     # ClawdIO GUI (PyQt6)
 ```
 
@@ -68,7 +69,7 @@ The daemon reads the following environment variables (can also use a `.env` file
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `CLAWDIO_PORT` | `52943` | Port for the local HTTP server (`/api/status`) that the ESP32 polls. |
+| `CLAWDIO_PORT` | `52943` (`daemon/ports.py`) | Port for the local HTTP server (`/api/status`) that the ESP32 polls. |
 | `CLAWDIO_POLL_INTERVAL` | `300` (seconds) | Poll interval while a 5h window is running. Idle accounts poll every ~13 min, a prompt speeds it up to 3 min, never within 2 min of the last poll. After a rate limit or failure the daemon waits 10, 20, then 30 min (honouring `retry-after`). The 1-token message probe only runs when it cannot start a 5h window; otherwise the data goes stale. Tunables: `daemon/polling.py`. |
 | `CLAWDIO_USAGE_SOURCE` | `auto` | `auto` reads the sessionless `/api/oauth/usage` endpoint and falls back to the 1-token message-header probe if it fails; `oauth` uses only the endpoint; `message` reproduces the old probe-only behaviour. The OAuth token is never refreshed. The GUI shows the active source and its health (`ok`, `degraded`, `down` with the cause); every health change is logged. |
 
@@ -76,7 +77,7 @@ The daemon reads the following environment variables (can also use a `.env` file
 
 ## How it works
 
-* **HTTP server** — `/api/status`, on port `52943` by default, is polled repeatedly by the ESP32 and returns a lightweight JSON payload with session/weekly usage (`s`, `w`), time until reset (`sr`, `wr`), current activity (`act`), and a few other fields.
+* **HTTP server** — `/api/status`, on port `52943` (`daemon/ports.py`) by default, is polled repeatedly by the ESP32 and returns a lightweight JSON payload with session/weekly usage (`s`, `w`), time until reset (`sr`, `wr`), current activity (`act`), and a few other fields.
 * **UDP discovery** — on port `52944`, the daemon listens for a broadcast (`CLAWDIO_DISCOVER`) sent by the ESP32 and replies with `CLAWDIO_HERE:<port>`, letting the device find the daemon's IP on the local network automatically, with no manual IP configuration needed.
 * **Claude Code credentials** — the access token is read directly from Claude Code's own credential files, in this order (`credentials.py`):
   * `~/.claude/.credentials.json`
