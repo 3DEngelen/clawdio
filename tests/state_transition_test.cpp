@@ -1,0 +1,174 @@
+// The pure transition rules (src/state/state_transition.h) on their own: no
+// Arduino, no FreeRTOS, no engines (the build for this test has no Arduino shim
+// on the include path, so an Arduino include in the rules fails to compile).
+// The transitions per state and Threshold are pinned through the shell in
+// state_machine_test.cpp; this file covers what only the pure interface shows:
+// the random source and the clock as inputs, the requests it returns, and the
+// Unknown usage rule (ADR 0004) over every state.
+#include "state_transition.h"
+#include "../src/config/config.h"
+
+#include <stdio.h>
+
+static int g_checks = 0, g_failed = 0;
+#define CHECK(cond, ...) do { g_checks++; if (!(cond)) { g_failed++; printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+// Scripted random source: every call returns `value` and is counted.
+struct Dice { uint32_t value; int calls; };
+static uint32_t roll(void *ctx) { Dice *d = (Dice *)ctx; d->calls++; return d->value; }
+
+static transition_inputs_t quiet_inputs() {
+    transition_inputs_t in = {};
+    in.wifi = APP_WIFI_CONNECTED;
+    in.activity = ACTIVITY_IDLE;
+    in.hidden_activity = ACTIVITY_IDLE;
+    in.session_pct = 10;
+    in.warning_pct = TOKEN_WARNING_PCT; in.low_pct = TOKEN_LOW_PCT; in.critical_pct = TOKEN_CRITICAL_PCT;
+    in.usage_known = true;
+    return in;
+}
+
+static transition_state_t in_state(app_state_t s, uint32_t entered_ms) {
+    transition_state_t st = transition_initial(entered_ms);
+    st.current = s;
+    return st;
+}
+
+static void test_time_and_dice_are_inputs() {
+    const transition_inputs_t in = quiet_inputs();
+    // Same state, inputs, clock and dice: same answer, every time.
+    for (int i = 0; i < 3; i++) {
+        transition_state_t st = in_state(STATE_THINKING, 100);
+        Dice d = { 7, 0 }; transition_random_t rng = { roll, &d };
+        transition_result_t r = transition_evaluate(st, in, 100 + 3001, rng);
+        CHECK(r.changed && r.next == STATE_IDLE && d.calls == 0, "thinking times out to idle without rolling");
+    }
+    // Elapsed time is now - enter: the same state is held at 3000 ms and released at 3001.
+    transition_state_t st = in_state(STATE_THINKING, 4000000000u);   // near the 32-bit wrap
+    Dice d = { 7, 0 }; transition_random_t rng = { roll, &d };
+    CHECK(!transition_evaluate(st, in, 4000000000u + 3000, rng).changed, "held at 3000 ms");
+    CHECK(transition_evaluate(st, in, 4000000000u + 3001, rng).next == STATE_IDLE, "released at 3001 ms");
+    st = in_state(STATE_THINKING, 4294967000u);
+    CHECK(transition_evaluate(st, in, 4294967000u + 3001u, rng).next == STATE_IDLE, "clock wrap is harmless");
+
+    // The dice: IDLE rolls the micro-interaction only after 3 s, and picks by the second roll.
+    st = in_state(STATE_IDLE, 0);
+    d.value = 0; d.calls = 0;
+    transition_result_t r = transition_evaluate(st, in, 3000, rng);
+    CHECK(r.play == ANIM_NONE, "no micro-interaction before 3 s");
+    st.idle_counter_ms = 0; d.calls = 0;
+    r = transition_evaluate(st, in, 3001, rng);
+    CHECK(r.play == ANIM_LOOK_LEFT && !r.changed, "roll 0, pick 0: look left");
+    // A scripted sequence: first roll hits (0), second roll picks 1 (right).
+    struct Seq { uint32_t v[2]; int n; } seq = { { 0, 1 }, 0 };
+    transition_random_t sr = { [](void *c) -> uint32_t { Seq *s = (Seq *)c; return s->v[s->n < 1 ? s->n++ : 1]; }, &seq };
+    st = in_state(STATE_IDLE, 0);
+    r = transition_evaluate(st, in, 3001, sr);
+    CHECK(r.play == ANIM_LOOK_RIGHT, "second roll picks look right");
+
+    // The COOL dice: 1 in 1200, abundant tokens only, one roll per pass (after the micro roll).
+    transition_inputs_t abundant = in; abundant.session_pct = 3;
+    st = in_state(STATE_IDLE, 0); d.value = 1200; d.calls = 0;
+    r = transition_evaluate(st, abundant, 0, rng);
+    CHECK(r.changed && r.next == STATE_COOL, "a roll of 1200 hits the 1-in-1200 COOL dice");
+    st = in_state(STATE_IDLE, 0); d.value = 1; d.calls = 0;
+    r = transition_evaluate(st, abundant, 0, rng);
+    CHECK(!r.changed && d.calls == 1, "a miss uses exactly one roll");
+    transition_inputs_t busy = in; busy.session_pct = 6;
+    st = in_state(STATE_IDLE, 0); d.value = 0; d.calls = 0;
+    r = transition_evaluate(st, busy, 0, rng);
+    CHECK(!r.changed && d.calls == 0, "no roll when tokens are not abundant");
+}
+
+static void test_requests_are_data() {
+    // Weekly window reset and first message: the rule asks the shell to consume the flag.
+    transition_inputs_t in = quiet_inputs(); in.weekly_reset = true;
+    transition_state_t st = in_state(STATE_IDLE, 0);
+    Dice d = { 1, 0 }; transition_random_t rng = { roll, &d };
+    transition_result_t r = transition_evaluate(st, in, 0, rng);
+    CHECK(r.next == STATE_CELEBRATION && r.consume_weekly_reset && !r.consume_first_message, "celebration request");
+    CHECK(in.weekly_reset, "inputs are not modified by the rules");
+    in = quiet_inputs(); in.first_message_today = true; in.activity = ACTIVITY_WRITING;
+    st = in_state(STATE_IDLE, 0);
+    r = transition_evaluate(st, in, 0, rng);
+    CHECK(r.next == STATE_LOVE && r.consume_first_message && !r.consume_weekly_reset, "first message request");
+    // The flag is only consumed when it was used.
+    in = quiet_inputs(); in.weekly_reset = true; st = in_state(STATE_THINKING, 0);
+    r = transition_evaluate(st, in, 0, rng);
+    CHECK(!r.consume_weekly_reset, "not consumed outside IDLE");
+    // Deep sleep text.
+    in = quiet_inputs(); st = in_state(STATE_SLEEPING, 0);
+    CHECK(!transition_evaluate(st, in, 600000, rng).deep_sleep_text && transition_evaluate(st, in, 600001, rng).deep_sleep_text, "deep sleep text after 10 min");
+    // Escalation is requested once, then spent until the state is entered again.
+    in = quiet_inputs(); in.activity = ACTIVITY_THINKING; st = in_state(STATE_THINKING, 0);
+    CHECK(transition_evaluate(st, in, STATE_ESCALATION_MS + 1, rng).play == ANIM_CURIOUS, "escalation");
+    CHECK(transition_evaluate(st, in, STATE_ESCALATION_MS + 2, rng).play == ANIM_NONE, "escalation only once");
+}
+
+static void test_enter_bookkeeping() {
+    transition_state_t st = transition_initial(0);
+    state_anim_map_t map = { STATE_ERROR, ANIM_ERROR, ANIM_NONE, 255 };
+    transition_enter_plan_t p = transition_enter(st, STATE_ERROR, 50, &map);
+    CHECK(st.current == STATE_ERROR && st.previous == STATE_BOOT && st.enter_ms == 50 && st.consecutive_errors == 1, "enter records");
+    CHECK(p.base == ANIM_ERROR && p.play == ANIM_ERROR && p.queue == ANIM_NONE, "plain plan");
+    map.primary_anim = ANIM_OVERLOADED;
+    transition_enter(st, STATE_RATE_LIMITED, 60, &map);
+    p = transition_enter(st, STATE_LOGIN_REQUIRED, 70, &map);
+    CHECK(st.consecutive_errors == ERROR_ANGER_THRESHOLD && p.base == ANIM_ANGRY && p.play == ANIM_ANGRY, "third problem in a row is angry");
+    map.primary_anim = ANIM_IDLE;
+    transition_enter(st, STATE_IDLE, 80, &map);
+    CHECK(st.consecutive_errors == 0, "idle clears the count");
+    p = transition_enter(st, STATE_ERROR, 90, nullptr);
+    CHECK(p.base == ANIM_NONE && p.play == ANIM_NONE, "no map, no plan");
+    st = in_state(STATE_YAWNING, 0);
+    transition_enter(st, STATE_IDLE, 10, &map);
+    CHECK(st.woke_up_recently, "yawning to idle is a wake-up");
+    st = in_state(STATE_SLEEPING, 0);
+    p = transition_enter(st, STATE_YAWNING, 10, &map);
+    CHECK(p.play == ANIM_YAWNING && p.queue == ANIM_SURPRISED, "waking: yawn then surprise");
+}
+
+// ADR 0004: with Unknown usage, no state decision may rest on the 0 that is not a reading.
+static void test_unknown_usage_never_decides() {
+    const uint32_t times[] = { 0, 1500, 3001, 5001, 8001, 600001 };
+    const uint32_t dice[] = { 0, 1, 2, 19, 20, 1199, 1200, 2400 };
+    long cases = 0;
+    for (int s = 0; s < STATE_COUNT; s++)
+        for (int a = 0; a <= ACTIVITY_UNKNOWN; a++)
+            for (unsigned ti = 0; ti < sizeof(times) / sizeof(times[0]); ti++)
+                for (unsigned di = 0; di < sizeof(dice) / sizeof(dice[0]); di++)
+                    for (int pct = 0; pct <= 100; pct += 50) {
+                        transition_inputs_t in = quiet_inputs();
+                        in.usage_known = false;
+                        in.session_pct = (uint8_t)pct;          // whatever sits in the field
+                        in.activity = (activity_t)a;
+                        transition_state_t st = in_state((app_state_t)s, 0);
+                        st.previous = STATE_IDLE;
+                        Dice d = { dice[di], 0 }; transition_random_t rng = { roll, &d };
+                        transition_result_t r = transition_evaluate(st, in, times[ti], rng);
+                        cases++;
+                        const app_state_t n = r.next;
+                        const bool pct_state = n == STATE_LOW_TOKENS || n == STATE_SAD || n == STATE_ENDING || n == STATE_OVERLOADED;
+                        CHECK(!pct_state, "unknown usage -> %d from state %d act %d", (int)n, s, a);
+                        CHECK(n != STATE_CELEBRATION || s == STATE_CELEBRATION, "unknown usage celebrates from %d", s);
+                        CHECK(n != STATE_COOL || s == STATE_COOL, "unknown usage rolled COOL from %d (dice %lu)", s, (unsigned long)dice[di]);
+                    }
+    printf("unknown usage: %ld cases\n", cases);
+
+    // The same dice with a real 0% do roll COOL; and a real reading crosses the Thresholds.
+    transition_inputs_t in = quiet_inputs(); in.session_pct = 0;
+    transition_state_t st = in_state(STATE_IDLE, 0);
+    Dice d = { 0, 0 }; transition_random_t rng = { roll, &d };
+    CHECK(transition_evaluate(st, in, 0, rng).next == STATE_COOL, "a known zero percent can be COOL");
+    in.session_pct = 85; st = in_state(STATE_IDLE, 0);
+    CHECK(transition_evaluate(st, in, 0, rng).next == STATE_SAD, "a known 85 percent is SAD");
+}
+
+int main() {
+    test_time_and_dice_are_inputs();
+    test_requests_are_data();
+    test_enter_bookkeeping();
+    test_unknown_usage_never_decides();
+    printf("state_transition_test: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

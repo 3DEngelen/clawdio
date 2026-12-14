@@ -98,6 +98,21 @@ display_baseline_test() {
   return $rc
 }
 
+# The pure transition rules, built with NO Arduino shim on the include path: an Arduino
+# or FreeRTOS include in state_transition.* fails here. Pure tests first, then the shell
+# (state_machine.cpp) driven through its public interface against recording engine stubs.
+state_transition_test() {
+  "$CXX" -std=c++17 -Wall -Wextra -I src/state -I src/boards/core2 -I assets/generated/core2 \
+    tests/state_transition_test.cpp src/state/state_transition.cpp -o "$OUT/state_transition_test" &&
+    "$OUT/state_transition_test"
+}
+state_machine_test() {
+  "$CXX" -std=c++17 -Wall -I tests/host/shim -I tests/host -I src/boards/core2 -I assets/generated/core2 -I src/state \
+    -DCLAWDIO_LANG_PT tests/state_machine_test.cpp tests/host/state_stubs.cpp \
+    src/state/state_machine.cpp src/state/state_transition.cpp src/state/app_state.cpp -o "$OUT/state_machine_test" &&
+    "$OUT/state_machine_test"
+}
+
 # Arduino-ESP32 core 2.x builds firmware with -std=gnu++11 (the host tests use C++17).
 # Compile every display file the firmware builds, per Board, with the firmware's dialect
 # and warnings so C++14/17 never sneaks in. The include paths are the ones in
@@ -118,6 +133,13 @@ firmware_dialect_compile() {
       printf '#include "%s.h"\n' "$h" > "$tu"
       "$CXX" "${flags[@]}" "$tu" -o "$tu.o" || { echo "gnu++11 failed: $board $h.h"; rc=1; }
     done
+    # The state machine: the pure rules (no shim needed, but harmless) and the shell.
+    for f in state_transition state_machine app_state; do
+      "$CXX" "${flags[@]}" -I src/state "src/state/$f.cpp" -o "$OUT/dialect_${board}_$f.o" || { echo "gnu++11 failed: $board $f.cpp"; rc=1; }
+    done
+    tu="$OUT/dialect_${board}_state_transition.cpp"
+    printf '#include "state_transition.h"\n' > "$tu"
+    "$CXX" "${flags[@]}" -I src/state "$tu" -o "$tu.o" || { echo "gnu++11 failed: $board state_transition.h"; rc=1; }
     # board_layout.h is reached through config.h; include it directly as well.
     tu="$OUT/dialect_${board}_board_layout.cpp"
     printf '#include "board_layout.h"\n' > "$tu"
@@ -137,6 +159,8 @@ step compositor_has_no_board_branches compositor_has_no_board_branches
 step html_escape_test host_test html_escape_test src/utils
 step i18n_core_test host_test i18n_core_test src/i18n
 step status_payload_test status_payload_test
+step state_transition_test state_transition_test
+step state_machine_test state_machine_test
 step firmware_dialect_compile firmware_dialect_compile
 step display_baseline_c3 display_baseline_test c3
 step display_baseline_core2 display_baseline_test core2
