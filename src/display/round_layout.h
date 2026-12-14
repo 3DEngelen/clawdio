@@ -28,6 +28,8 @@ namespace RoundLayout {
     int16_t content_dy(uint8_t account_count);
     // The weekly badge shows only the percentage.
     bool weekly_shows_reset();
+    // The ring's black gap reaches the timer rows, the weekly badge and the ends of a long notification.
+    bool ring_cuts_text();
     // Focus mode only recentres the text on this panel (the mascot is already centred).
     bool focus_clears_background();
     // Draw the Anthrive boot logo with "by:" above it. `stage` is unused (flash data is never DMA'd).

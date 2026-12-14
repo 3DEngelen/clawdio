@@ -435,9 +435,12 @@ static int run_dirty_tests() {
     const bool wr = Layout::weekly_shows_reset();
     step("same input again", a_noop, none);
     // A gauge redraw repaints the ring's black gap, which overlaps the timer rows, the C3 weekly
-    // badge and the C3 notification ends: the compositor draws those again after it.
-    step("session percent, same level", a_session_pct, {true, true, true, true, true});
-    step("session level change", a_session_level, {true, true, true, true, true});
+    // badge and the C3 notification ends: where the ring cuts text (Layout::ring_cuts_text) the
+    // compositor draws those again after it. The hero layout's ring never paints that gap, so a
+    // ring redraw there touches nothing else (redrawing the text every animation frame flickered).
+    const bool rc = Layout::ring_cuts_text();
+    step("session percent, same level", a_session_pct, {true, true, rc, rc, rc});
+    step("session level change", a_session_level, {true, true, rc, rc, rc});
     step("weekly percent", a_weekly, {false, false, false, true, false});
     step("session reset time", a_reset, {false, false, true, false, false});
     step("weekly reset time", a_weekly_reset, {false, false, false, wr, false});

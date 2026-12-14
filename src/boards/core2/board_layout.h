@@ -69,7 +69,7 @@
 #define HERO_ARC_CY          72
 #define HERO_PCT_Y           54    // "NN%" (arc centre - 18)
 #define HERO_LEFT_Y          86    // "left" under it, scale 2
-#define HERO_LABEL_Y         124   // "SESSION 5H", scale 1
+#define HERO_LABEL_Y         122   // "SESSION 5H", scale 2
 #define HERO_RESET_Y         140   // session reset timer, scale 2
 #define HERO_TIMER_CLEAR_Y   122   // label + timer rows
 #define HERO_TIMER_CLEAR_H   34
@@ -121,8 +121,8 @@
 #define HERO_STRIP_ARC_CY          100   // ring top y 40, open end about y 142
 #define HERO_STRIP_PCT_Y           82
 #define HERO_STRIP_LEFT_Y          114
-#define HERO_STRIP_LABEL_Y         146
-#define HERO_STRIP_RESET_Y         158
+#define HERO_STRIP_LABEL_Y         144
+#define HERO_STRIP_RESET_Y         160
 #define HERO_STRIP_TIMER_CLEAR_Y   144
 #define HERO_STRIP_TIMER_CLEAR_H   32
 // Weekly limit: full width along the bottom, in the 24 px under the mascot

@@ -25,5 +25,6 @@
     LAYOUT_INTERFACE_ASSERT(NS, has_header_strip, bool()); \
     LAYOUT_INTERFACE_ASSERT(NS, content_dy, int16_t(uint8_t)); \
     LAYOUT_INTERFACE_ASSERT(NS, weekly_shows_reset, bool()); \
+    LAYOUT_INTERFACE_ASSERT(NS, ring_cuts_text, bool()); \
     LAYOUT_INTERFACE_ASSERT(NS, focus_clears_background, bool()); \
     LAYOUT_INTERFACE_ASSERT(NS, draw_boot_logo, void(uint16_t *))

@@ -1254,7 +1254,15 @@ class MainWindow(QMainWindow):
         self.custom_page = CustomPage(controller, self)
         self.settings_page = SettingsPage(controller, self)
 
-        for page in (self.dashboard_page, self.gallery_page, self.custom_page, self.settings_page):
+        # The Settings page is taller than the window: in a scroll area its rows keep their full
+        # height (squeezed into the window, wrapped labels and spin boxes were clipped).
+        settings_scroll = QScrollArea()
+        settings_scroll.setWidgetResizable(True)
+        settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        settings_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        settings_scroll.setWidget(self.settings_page)
+
+        for page in (self.dashboard_page, self.gallery_page, self.custom_page, settings_scroll):
             self.stack.addWidget(page)
 
         self.nav.currentRowChanged.connect(self._on_nav_changed)

@@ -94,6 +94,7 @@ float RoundLayout::gauge_fill(uint8_t used_pct) { return used_pct / 100.0f; }
 bool RoundLayout::has_header_strip() { return false; }
 int16_t RoundLayout::content_dy(uint8_t) { return 0; }
 bool RoundLayout::weekly_shows_reset() { return false; }
+bool RoundLayout::ring_cuts_text() { return true; }
 bool RoundLayout::focus_clears_background() { return FOCUS_SPRITE_X != SPRITE_X; }
 
 void RoundLayout::draw_boot_logo(uint16_t *) {
