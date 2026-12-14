@@ -36,6 +36,8 @@ static void arrange(app_state_t s, activity_t act, int pct, uint32_t in_ms,
     MD().tokens.low_pct = TOKEN_LOW_PCT;
     MD().tokens.critical_pct = TOKEN_CRITICAL_PCT;
     MD().tokens.session_pct = (uint8_t)pct;
+    MD().tokens.has_session = true;                 // a real value was reported
+    MD().tokens.has_weekly = true;
     MD().tokens.valid = true;
     MD().tokens.stale = false;
     MD().wifi_status = wifi;
@@ -326,6 +328,10 @@ static void test_random_and_unknown_usage() {
     // So is an old reading that is reused (stale).
     arrange(STATE_IDLE, ACTIVITY_IDLE, 0, 0); MD().tokens.valid = false; MD().tokens.stale = true; HostState::set_random(0); StateMachine::evaluate();
     CHECK(StateMachine::get_state() == STATE_COOL, "a stale zero percent reading is still a reading");
+    // A stale reading that never had a value is not "~0%": unknown, no COOL.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 0, 0); MD().tokens.has_session = false; MD().tokens.valid = false; MD().tokens.stale = true;
+    HostState::set_random(0); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE, "stale without a value is unknown usage, not abundant");
     // Unknown usage must not celebrate a "token reset", nor keep a Threshold mood alive:
     // there is no reading, so the Threshold states fall back to IDLE.
     arrange(STATE_OVERLOADED, ACTIVITY_IDLE, 0, 0); MD().tokens.valid = false; MD().tokens.stale = false; StateMachine::evaluate();
@@ -973,6 +979,64 @@ static void test_usb_offline_at_and_after_the_threshold() {
     HostState::set_tr_echo(false);
 }
 
+// One definition of "known" for the display and the rules (ADR 0004): driven as the Daemon sends it,
+// through the published snapshot. Unknown is never drawn as 0%.
+static void apply_status(const status_payload_t &p) {
+    StateMachine::post(event_status(p));
+    tick_at(0);
+}
+static void test_known_flags_follow_one_definition() {
+    // Absent usage fields (s, w, ok all missing): a fresh Daemon with no reading yet.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    status_payload_t p; memset(&p, 0, sizeof(p));
+    apply_status(p);
+    display_view_t v = HostState::snapshot();
+    CHECK(!v.session.known && !v.weekly.known, "absent usage fields: unknown, not 0%%");
+
+    // ok=false, no stale flag, no value: auth failed with no reading.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    memset(&p, 0, sizeof(p)); p.account[0].has_ok = true; p.account[0].ok = false;
+    apply_status(p);
+    v = HostState::snapshot();
+    CHECK(!v.session.known && !v.weekly.known && !v.stale, "ok=false without stale and without a value: unknown");
+
+    // Stale with a real previous value: still shown (~NN%).
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    apply_status(payload(42, 17));
+    memset(&p, 0, sizeof(p)); p.account[0].has_ok = true; p.account[0].ok = true; p.account[0].has_st = true; p.account[0].st = true;
+    apply_status(p);
+    v = HostState::snapshot();
+    CHECK(v.session.known && v.weekly.known && v.stale && v.session.used_pct == 42 && v.weekly.used_pct == 17,
+          "stale keeps the previous real value");
+
+    // Stale without any value (the Daemon's initial state: ok=false, st=true): unknown, not "~0%".
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    memset(&p, 0, sizeof(p)); p.account[0].has_ok = true; p.account[0].ok = false; p.account[0].has_st = true; p.account[0].st = true;
+    apply_status(p);
+    v = HostState::snapshot();
+    CHECK(!v.session.known && !v.weekly.known && v.stale, "stale without a value: unknown");
+
+    // A real valid 0% is known.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    apply_status(payload(0, 0));
+    v = HostState::snapshot();
+    CHECK(v.session.known && v.weekly.known && v.session.used_pct == 0, "valid 0%% stays known");
+
+    // Session reported, weekly absent: only the session is known.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    memset(&p, 0, sizeof(p)); p.account[0].has_s = true; p.account[0].s = 30; p.account[0].has_ok = true; p.account[0].ok = true;
+    apply_status(p);
+    v = HostState::snapshot();
+    CHECK(v.session.known && !v.weekly.known, "weekly known only with a weekly value");
+
+    // The machine decides with the same definition: no Threshold mood or COOL on unknown usage.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    memset(&p, 0, sizeof(p)); p.account[0].has_ok = true; p.account[0].ok = false; p.account[0].has_st = true; p.account[0].st = true;
+    apply_status(p);
+    HostState::set_random(0); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE, "unknown usage through a payload rolls no COOL");
+}
+
 static void test_usb_offline_never_draws_unknown_usage_as_zero() {
     arrange_usb();
     tick_at(0);
@@ -1084,6 +1148,7 @@ int main() {
     test_usb_live_data_from_the_serial_path();
     test_usb_offline_at_and_after_the_threshold();
     test_usb_offline_never_draws_unknown_usage_as_zero();
+    test_known_flags_follow_one_definition();
     test_usb_offline_clears_the_header_strip();
     test_usb_recovers_when_data_resumes();
     test_usb_offline_does_not_keep_stale_activity();

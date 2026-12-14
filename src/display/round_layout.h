@@ -23,8 +23,6 @@ namespace RoundLayout {
 
     // The arc fills with what is USED.
     float gauge_fill(uint8_t used_pct);
-    // Colour level of the arc before the first reading (green, like the number placeholder).
-    usage_level_t placeholder_gauge_level();
     // No Header strip: the compositor never touches Accounts for this layout.
     bool has_header_strip();
     int16_t content_dy(uint8_t account_count);

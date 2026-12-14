@@ -24,9 +24,6 @@ namespace HeroLayout {
 
     // The arc shows what is LEFT.
     float gauge_fill(uint8_t used_pct);
-    // Colour level of the arc before the first reading. The empty arc has always drawn as
-    // 100% used here (red) while the number placeholder reads green; the baseline renders record it.
-    usage_level_t placeholder_gauge_level();
     // True when this layout draws a Header strip: the compositor then keeps view.header current.
     bool has_header_strip();
     // Vertical shift of mascot, gauges and texts for this Account count (the strip's height).

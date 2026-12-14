@@ -71,24 +71,33 @@ void GaugeRenderer::render(const GaugeSpec &spec, float percentage, usage_level_
     // Solid cyan for the cool state in the cyberpunk look.
     if (level == USAGE_OK && !level_only && _current_mode == GaugeRenderer::GAUGE_MODE_CYBERPUNK) fill_color = 0x07FF;
 
+    // Unknown usage (GAUGE_FILL_NONE) draws no usage fill. The activity modes below still draw: they
+    // show what Claude is doing (boot spinner, thinking pulse), not usage, so they are meant to run
+    // over an empty ring too.
+    bool draw_fill = (percentage != GAUGE_FILL_NONE);
+
     // Override for dynamic modes
     if (mode == GAUGE_MODE_LOADING) {
+        draw_fill = true;
         float offset = fmod(_anim_ticks * 4.0f, arc_sweep);
         fill_start = arc_start + offset;
         fill_end = fill_start + 45.0f; // 45 degree spinner
         fill_color = COLOR_GAUGE_YELLOW;
     } else if (mode == GAUGE_MODE_RADAR) {
+        draw_fill = true;
         float offset = fmod(_anim_ticks * 8.0f, arc_sweep);
         fill_start = arc_start;
         fill_end = arc_start + offset;
         fill_color = COLOR_GAUGE_ORANGE;
     } else if (mode == GAUGE_MODE_PULSE_BLUE) {
+        draw_fill = true;
         fill_end = arc_end; // Full arc
         // Pulse brightness (simple toggling or wave)
         float wave = (sin(_anim_ticks * 0.1f) + 1.0f) * 0.5f;
         uint8_t b = 15 + (uint8_t)(wave * 16.0f); // 15 to 31 in 5-bit blue
         fill_color = b; // Pure blue
     } else if (mode == GAUGE_MODE_PULSE_GREEN) {
+        draw_fill = true;
         fill_end = arc_end; // Full arc
         // Flash and fade
         if (_anim_ticks > 20) fill_end = arc_start; // disappear after 600ms
@@ -169,7 +178,7 @@ void GaugeRenderer::render(const GaugeSpec &spec, float percentage, usage_level_
                             in_fill = (angle >= fill_start && angle <= fill_end);
                         }
                         
-                        if (in_fill) {
+                        if (in_fill && draw_fill) {
                             _line_buf[idx] = fill_color;  // Filled portion
                         } else {
                             _line_buf[idx] = COLOR_GAUGE_BG;  // Background portion

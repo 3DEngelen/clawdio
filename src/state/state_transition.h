@@ -94,6 +94,13 @@ activity_t transition_reading_activity(activity_t reported, const char *err);
 // "" for anything else. `primary` = account 1.
 const char *transition_missing_error(bool primary, bool valid, bool stale);
 
+// Unknown usage, defined once (ADR 0004) for the display's `known` flags and the rules'
+// `usage_known` input: a reading is known only when a real value was ever reported for it
+// (`has_value`: the Daemon sent the number, it is not the slot's initial 0) AND the reading is
+// valid or an old one reused (stale). A valid 0% is known; a stale reading with no value behind
+// it, a failed auth (neither valid nor stale) and absent usage fields are unknown.
+bool transition_usage_known(bool has_value, bool valid, bool stale);
+
 // A Weekly window reset (Celebration): the Displayed account's Session or Weekly usage fell
 // from >= 20 to < 10 between two readings. Edge-triggered on the previous reading, so it is
 // true for one payload per reset, not for every payload that reads low.

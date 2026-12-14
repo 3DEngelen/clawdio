@@ -22,7 +22,8 @@ static void _gauge(const layout_frame_t &f) {
     const GaugeRenderer::GaugeSpec spec = { L.arc_cx, L.arc_cy, L.arc_r_outer, L.arc_r_inner,
                                             L.arc_start_deg, L.arc_sweep_deg,
                                             true, false };
-    GaugeRenderer::render(spec, f.gauge_fill, f.gauge_level);
+    // Unknown usage: the empty track, no fill (ADR 0004).
+    GaugeRenderer::render(spec, f.view->session.known ? f.gauge_fill : GaugeRenderer::GAUGE_FILL_NONE, f.gauge_level);
 }
 
 static void _percentage(const layout_frame_t &f) {
@@ -35,19 +36,21 @@ static void _percentage(const layout_frame_t &f) {
 
     TextRenderer::draw_string(L.text_cx, L.usage_y, "5H USAGE", COLOR_TEXT_DIM, true, 1);
 
-    const uint16_t color = GaugeRenderer::level_color(f.view->session.level);
+    const bool known = f.view->session.known;   // Unknown: "--" in the dim colour, never a number
+    const uint16_t color = known ? GaugeRenderer::level_color(f.view->session.level) : COLOR_TEXT_DIM;
 
     char pct[16];
-    usage_format_pct(pct, sizeof(pct), f.view->session.used_pct, f.view->stale);
+    usage_format_pct_known(pct, sizeof(pct), known, f.view->session.used_pct, f.view->stale);
     TextRenderer::draw_string(L.text_cx, L.pct_y, pct, color, true, L.pct_scale);
 
     TextRenderer::draw_string(L.text_cx, L.used_y, I18n::tr(S_USED), COLOR_TEXT_PRIMARY, true, 1);
 }
 
 static void _timer(const layout_frame_t &f) {
-    if (f.focus || !f.reset_known) return;
+    if (f.focus) return;
 
     TextRenderer::clear_region(L.text_cx - L.timer_clear_w / 2, L.timer_y, L.timer_clear_w, L.timer_clear_h);
+    if (!f.view->session.known) return;   // no reading, no countdown
 
     char full_text[64];
     char when[24];
@@ -63,11 +66,12 @@ static void _weekly(const layout_frame_t &f) {
 
     // Same level as the primary number, kept at scale 1 with a dim base color so it
     // never competes with it.
+    const bool known = f.view->weekly.known;
     const usage_level_t level = f.view->weekly.level;
-    const uint16_t color = level == USAGE_OK ? COLOR_TEXT_DIM : GaugeRenderer::level_color(level);
+    const uint16_t color = (!known || level == USAGE_OK) ? COLOR_TEXT_DIM : GaugeRenderer::level_color(level);
 
     char pct[16], text[24];
-    usage_format_pct(pct, sizeof(pct), f.view->weekly.used_pct, false);
+    usage_format_pct_known(pct, sizeof(pct), known, f.view->weekly.used_pct, false);
     snprintf(text, sizeof(text), "7D %s", pct);
     TextRenderer::draw_string(L.weekly_x, L.weekly_y, text, color, true, 1);
 }
@@ -87,7 +91,6 @@ static void _notification(const layout_frame_t &f) {
 }
 
 float RoundLayout::gauge_fill(uint8_t used_pct) { return used_pct / 100.0f; }
-usage_level_t RoundLayout::placeholder_gauge_level() { return USAGE_OK; }
 bool RoundLayout::has_header_strip() { return false; }
 int16_t RoundLayout::content_dy(uint8_t) { return 0; }
 bool RoundLayout::weekly_shows_reset() { return false; }

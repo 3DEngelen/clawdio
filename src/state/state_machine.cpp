@@ -39,7 +39,7 @@ static Inbox       _inbox(inbox_platform_lock());
 static const machine_data_t _data_initial = {
     APP_WIFI_OFF,           // wifi_status
     ACTIVITY_IDLE,          // activity
-    { 0, 0, 0, 0, 60, false, false, false, "",
+    { 0, 0, 0, 0, 60, false, false, false, false, false, "",
       TOKEN_WARNING_PCT, TOKEN_LOW_PCT, TOKEN_CRITICAL_PCT }, // tokens
     0,                      // last_api_update_ms
     true,                   // first_message_today
@@ -95,8 +95,8 @@ static void _apply_offline(display_view_t &v) {
     v.detail[0] = '\0';
 }
 
-// The offline screen shows from boot until the first valid line (the placeholder snapshot has
-// known usage, drawn as 0%) and again whenever the link goes silent (ADR 0004).
+// The offline screen shows from boot until the first valid line (the initial snapshot is
+// Unknown usage, drawn as "--") and again whenever the link goes silent (ADR 0004).
 static bool _show_offline() { return _usb_mode && (!_link_seen || _offline); }
 
 static void _update_link(uint32_t now) {
@@ -312,9 +312,8 @@ static bool _evaluate_rules(uint32_t now) {
     in.warning_pct         = t.warning_pct;
     in.low_pct             = t.low_pct;
     in.critical_pct        = t.critical_pct;
-    // Unknown usage (ADR 0004): nothing was ever reported - not valid, not an old reading
-    // reused, and the 0 is just the initial value. It must not read as 0%.
-    in.usage_known         = t.valid || t.stale || t.session_pct != 0;
+    // Unknown usage (ADR 0004): the same definition the display's known flags use.
+    in.usage_known         = transition_usage_known(t.has_session, t.valid, t.stale);
     in.weekly_reset        = D.weekly_reset;
     in.first_message_today = D.first_message_today;
     in.swap_requested      = _swap_requested;
@@ -435,9 +434,9 @@ static void _apply_account(uint8_t index, const status_account_t &p) {
     account_t &a = Accounts::slot(index);
     const uint8_t prev_session = a.session_pct, prev_weekly = a.weekly_pct;
 
-    if (p.has_s) a.session_pct = p.s;
+    if (p.has_s) { a.session_pct = p.s; a.has_session = true; }
     if (p.has_sr) a.session_reset_min = p.sr;
-    if (p.has_w) a.weekly_pct = p.w;
+    if (p.has_w) { a.weekly_pct = p.w; a.has_weekly = true; }
     if (p.has_wr) a.weekly_reset_min = p.wr;
     if (p.has_ok) a.valid = p.ok;
     if (p.has_st) a.stale = p.st;
@@ -462,6 +461,8 @@ static void _bind_displayed() {
     Accounts::Guard g;
     const account_t &a = Accounts::slot(Accounts::displayed());
     token_data_t &t = D.tokens;
+    t.has_session       = a.has_session;
+    t.has_weekly        = a.has_weekly;
     t.session_pct       = a.session_pct;
     t.session_reset_min = a.session_reset_min;
     t.weekly_pct        = a.weekly_pct;
@@ -514,11 +515,11 @@ static void _refresh_notice(uint32_t now) {
 static void _publish_usage(uint32_t now) {
     const token_data_t &t = D.tokens;
     _view.has_reading = true;
-    _view.session.known = true;
+    _view.session.known = transition_usage_known(t.has_session, t.valid, t.stale);
     _view.session.used_pct = t.session_pct;
     _view.session.reset_sec = t.session_reset_min * 60u;
     _view.session.level = usage_level(t.session_pct, t.warning_pct, t.low_pct);
-    _view.weekly.known = true;
+    _view.weekly.known = transition_usage_known(t.has_weekly, t.valid, t.stale);
     _view.weekly.used_pct = t.weekly_pct;
     _view.weekly.reset_sec = t.weekly_reset_min * 60u;
     _view.weekly.level = usage_level(t.weekly_pct, t.warning_pct, t.low_pct);

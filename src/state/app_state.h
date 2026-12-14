@@ -67,6 +67,8 @@ typedef struct {
     uint8_t  weekly_pct;        // 'w': weekly 7d usage (0-100)
     uint32_t weekly_reset_min;  // 'wr': minutes until 7d reset
     uint32_t poll_interval_sec; // 'pi': polling interval
+    bool     has_session;       // a real 's' was reported (else session_pct is the initial 0)
+    bool     has_weekly;        // likewise for 'w'
     bool     valid;             // 'ok': valid auth/connection
     bool     stale;             // 'st': data is old but reused
     bool     fresh;             // Has been updated since last read

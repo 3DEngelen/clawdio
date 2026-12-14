@@ -8,6 +8,13 @@ static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 int main() {
+    // Unknown usage is "--", never a number (ADR 0004); a known 0% is still "0%"; stale marks only a number.
+    char u[16];
+    usage_format_pct_known(u, sizeof(u), false, 0, false);  CHECK(!strcmp(u, "--"));
+    usage_format_pct_known(u, sizeof(u), false, 100, true); CHECK(!strcmp(u, "--"));
+    usage_format_pct_known(u, sizeof(u), true, 0, false);   CHECK(!strcmp(u, "0%"));
+    usage_format_pct_known(u, sizeof(u), true, 42, true);   CHECK(!strcmp(u, "~42%"));
+
     // Remaining share, clamped to 0..100 (the daemon can report >100 or <0 on glitches).
     CHECK(usage_remaining_pct(0) == 100);
     CHECK(usage_remaining_pct(37) == 63);

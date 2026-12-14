@@ -340,6 +340,10 @@ activity_t transition_reading_activity(activity_t reported, const char *err) {
     return ACTIVITY_ERROR;
 }
 
+bool transition_usage_known(bool has_value, bool valid, bool stale) {
+    return has_value && (valid || stale);
+}
+
 const char *transition_missing_error(bool primary, bool valid, bool stale) {
     return (!primary && !valid && !stale) ? "no_token" : "";
 }

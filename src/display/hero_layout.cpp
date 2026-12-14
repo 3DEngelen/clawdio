@@ -35,7 +35,8 @@ static void _gauge(const layout_frame_t &f) {
                                             GAUGE_SESSION_RADIUS_OUTER, GAUGE_SESSION_RADIUS_INNER,
                                             GAUGE_SESSION_START_DEG, GAUGE_SESSION_SWEEP_DEG,
                                             true, true };
-    GaugeRenderer::render(spec, f.gauge_fill, f.gauge_level);
+    // Unknown usage: the empty track, no fill (ADR 0004).
+    GaugeRenderer::render(spec, f.view->session.known ? f.gauge_fill : GaugeRenderer::GAUGE_FILL_NONE, f.gauge_level);
 }
 
 static void _percentage(const layout_frame_t &f) {
@@ -47,10 +48,11 @@ static void _percentage(const layout_frame_t &f) {
     if (!f.usage_visible) return;
 
     char buf[16];
-    usage_format_pct(buf, sizeof(buf), usage_remaining_pct(f.view->session.used_pct), f.view->stale);
+    const bool known = f.view->session.known;   // Unknown: "--" in the dim colour, never a number
+    usage_format_pct_known(buf, sizeof(buf), known, usage_remaining_pct(f.view->session.used_pct), f.view->stale);
     uint8_t scale = 4;
     while (scale > 1 && TextRenderer::string_width(buf, scale) > HERO_PCT_MAX_W) scale--;
-    TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.pct_y, buf, GaugeRenderer::level_color(f.view->session.level), true, scale);
+    TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.pct_y, buf, known ? GaugeRenderer::level_color(f.view->session.level) : COLOR_TEXT_DIM, true, scale);
     TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.left_y, I18n::tr(S_LEFT), COLOR_TEXT_PRIMARY, true, 2);
 }
 
@@ -59,7 +61,7 @@ static void _timer(const layout_frame_t &f) {
     const hero_layout_t &h = _geometry(*f.view);
     TextRenderer::clear_region(HERO_TIMER_CLEAR_X, h.timer_clear_y, HERO_TIMER_CLEAR_W, h.timer_clear_h);
     TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.label_y, I18n::tr(S_SESSION_5H), COLOR_TEXT_SECONDARY, true, 1);
-    if (!f.reset_known) return;
+    if (!f.view->session.known) return;   // no reading, no countdown
     char when[24];
     usage_format_reset(when, sizeof(when), f.view->session.reset_sec / 60);
     char full_text[64];
@@ -73,18 +75,21 @@ static void _weekly(const layout_frame_t &f) {
     const hero_layout_t &h = _geometry(*f.view);
     TextRenderer::clear_region(h.week_clear_x, h.week_clear_y, h.week_clear_w, h.week_clear_h);
 
-    const uint16_t color = GaugeRenderer::level_color(f.view->weekly.level);
-    const int remaining = usage_remaining_pct(f.view->weekly.used_pct);
+    const bool known = f.view->weekly.known;   // Unknown: "--", dim, no countdown, empty bar
+    const uint16_t color = known ? GaugeRenderer::level_color(f.view->weekly.level) : COLOR_TEXT_DIM;
+    const int remaining = known ? usage_remaining_pct(f.view->weekly.used_pct) : 0;
     char pct[16], text[48];
-    usage_format_pct(pct, sizeof(pct), remaining, f.view->stale);
+    usage_format_pct_known(pct, sizeof(pct), known, remaining, f.view->stale);
     snprintf(text, sizeof(text), "%s %s %s", I18n::tr(S_WEEK), pct, I18n::tr(S_LEFT));
     TextRenderer::draw_string(h.week_label_x, h.week_label_y, text, color, false, h.week_label_scale);
 
-    char when[24];
-    usage_format_reset(when, sizeof(when), f.view->weekly.reset_sec / 60);
-    snprintf(text, sizeof(text), "%s %s", I18n::tr(S_RESET_IN), when);
-    if (h.week_reset_right) _draw_right(h.week_reset_x, h.week_reset_y, text, COLOR_TEXT_PRIMARY, h.week_label_scale);
-    else TextRenderer::draw_string(h.week_reset_x, h.week_reset_y, text, COLOR_TEXT_PRIMARY, false, h.week_label_scale);
+    if (known) {
+        char when[24];
+        usage_format_reset(when, sizeof(when), f.view->weekly.reset_sec / 60);
+        snprintf(text, sizeof(text), "%s %s", I18n::tr(S_RESET_IN), when);
+        if (h.week_reset_right) _draw_right(h.week_reset_x, h.week_reset_y, text, COLOR_TEXT_PRIMARY, h.week_label_scale);
+        else TextRenderer::draw_string(h.week_reset_x, h.week_reset_y, text, COLOR_TEXT_PRIMARY, false, h.week_label_scale);
+    }
 
     const int fill = usage_bar_fill_px(h.bar_w, remaining);
     if (fill > 0) Panel::fill_rect(h.bar_x, h.bar_y, fill, h.bar_h, color);
@@ -167,7 +172,6 @@ static void _notification(const layout_frame_t &f) {
 }
 
 float HeroLayout::gauge_fill(uint8_t used_pct) { return usage_remaining_pct(used_pct) / 100.0f; }
-usage_level_t HeroLayout::placeholder_gauge_level() { return USAGE_LOW; }
 bool HeroLayout::weekly_shows_reset() { return true; }
 bool HeroLayout::focus_clears_background() { return true; }   // the strip appears and goes
 

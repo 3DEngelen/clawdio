@@ -102,9 +102,7 @@ static void base() {
 struct Scenario { const char *name; void (*setup)(); };
 
 static void sc_ok()              { base(); feed(OK_USAGE); }
-// Before the first reading the engine shows its placeholder. Today that is "0%"
-// (and a full gauge on the hero layout): Unknown usage drawn as a number. This
-// baseline records the current behaviour; fixing it is a deliberate golden change.
+// Before the first reading: Unknown usage, drawn as "--" (ADR 0004, ticket #94).
 static void sc_unknown()         { base(); }
 static void sc_stale()           { base(); feed({42, 10, 125, 6000, true}); notify("Data is old"); }
 static void sc_level_ok()        { base(); feed({20, 20, 60, 600, false}); }
@@ -138,9 +136,11 @@ static const Scenario SCENARIOS[] = {
 // Pixels of `color` on the session gauge ring (annulus just inside the outer edge).
 #if HAS_HERO_LAYOUT
 static const int RING_CY = HERO_ARC_CY;
+static const int UNKNOWN_PCT_SCALE = 4;
 static const int PCT_X = GAUGE_SESSION_CENTER_X - HERO_PCT_CLEAR_W / 2, PCT_Y = HERO_PCT_Y, PCT_W = HERO_PCT_CLEAR_W, PCT_H = 34;
 #else
 static const int RING_CY = GAUGE_SESSION_CENTER_Y;
+static const int UNKNOWN_PCT_SCALE = PCT_SCALE;
 static const int PCT_X = TEXT_CENTER_X - 60, PCT_Y = PCT_TEXT_Y, PCT_W = 120, PCT_H = 28;
 #endif
 
@@ -204,6 +204,12 @@ static bool ring_touched() {
     return false;
 }
 
+static bool touched_non_black(const Rect &r) {
+    for (int y = r.y0; y < r.y1; y++)
+        for (int x = r.x0; x < r.x1; x++) if (MemPanel::pixel(x, y) != COLOR_BLACK) return true;
+    return false;
+}
+
 // Horizontal extent of `color` pixels in a rect; width -1 when there are none.
 struct Extent { int n, min_x, max_x; int width() const { return n ? max_x - min_x + 1 : -1; } };
 static Extent extent(uint16_t color, const Rect &r) {
@@ -216,27 +222,6 @@ static Extent extent(uint16_t color, const Rect &r) {
 
 static void render_now() { DisplayEngine::update(); DisplayEngine::render(); }
 
-// Unknown usage, as the baseline records it TODAY (before the first reading the engine shows a
-// placeholder that reads as a number: "0%" on the round layout, "100% left" on the hero layout).
-// ADR 0004 says Unknown must never be drawn as 0%; that is a deliberate later golden change
-// and out of scope here. These assertions pin the current behaviour so it cannot change by
-// accident: the number placeholder is green (level OK), nothing is yellow or red in the texts,
-// and a view model that was never filled in is Unknown (known == false).
-static void check_unknown() {
-    CHECK(text_pixels(COLOR_GAUGE_GREEN) > 0);
-    CHECK(text_pixels(COLOR_GAUGE_YELLOW) == 0 && text_pixels(COLOR_GAUGE_RED) == 0);
-#if HAS_HERO_LAYOUT
-    // The empty arc (0% left) is drawn in the placeholder level, red, as only a sliver on its first
-    // degree; the track is the rest. The number beside it is green.
-    CHECK(Layout::placeholder_gauge_level() == USAGE_LOW);
-    CHECK(ring_pixels(COLOR_GAUGE_RED) > 0 && ring_pixels(COLOR_GAUGE_RED) < 32 && ring_pixels(COLOR_GAUGE_GREEN) == 0);   // a zero-width sliver in the level colour
-    CHECK(ring_pixels(COLOR_GAUGE_BG) > 1000);
-#else
-    CHECK(Layout::placeholder_gauge_level() == USAGE_OK);
-    CHECK(ring_pixels(COLOR_GAUGE_GREEN) > 0 && ring_pixels(COLOR_GAUGE_GREEN) < 32 && ring_pixels(COLOR_GAUGE_RED) == 0);
-    CHECK(ring_pixels(COLOR_GAUGE_BG) > 1000);
-#endif
-}
 
 // Stale usage keeps the old numbers but marks them with a "~" prefix, which makes the
 // percentage text one glyph wider. Measured against the same readings drawn fresh, on every
@@ -254,6 +239,57 @@ static void check_stale() {
     CHECK(stale_pct.width() > fresh_pct.width());          // the "~"
     if (Layout::weekly_shows_reset()) CHECK(stale_week.width() > fresh_week.width());
     else CHECK(stale_week.width() == fresh_week.width());   // round badge: no stale mark
+}
+
+// Unknown usage (ADR 0004): before any reading (and after the offline screen hides one) the
+// layouts draw "--" in the dim colour, an empty ring with no fill at all (not even a sliver), no
+// reset countdown and an empty weekly readout. Nothing is green, yellow or red, and no digit is
+// drawn. Asserted on the drawn pixels, independent of the golden compare.
+static void check_unknown_drawn() {
+    const uint16_t gauge[3] = {COLOR_GAUGE_GREEN, COLOR_GAUGE_YELLOW, COLOR_GAUGE_RED};
+    const Rect pct_area = {PCT_X, PCT_Y, PCT_X + PCT_W, PCT_Y + PCT_H};
+    for (uint16_t c : gauge) {
+        CHECK(ring_pixels(c) == 0);                      // no fill, no sliver, in any level colour
+        CHECK(extent(c, pct_area).n == 0);               // the number is not in a level colour
+        CHECK(extent(c, R_WEEKLY).n == 0);               // nor the weekly readout or its bar
+    }
+    CHECK(ring_pixels(COLOR_GAUGE_BG) > 1000);           // the empty track stays
+    // The number is "--" in the dim colour (a real number would be in a level colour, asserted above).
+    const Extent dash = extent(COLOR_TEXT_DIM, pct_area);
+    CHECK(dash.n > 0);
+    CHECK(dash.width() <= TextRenderer::string_width("--", UNKNOWN_PCT_SCALE));
+    CHECK(extent(COLOR_TEXT_DIM, R_WEEKTEXT).n > 0);     // the weekly readout shows "--" too
+    CHECK(!touched_non_black(R_TIMER));                  // no reset countdown
+}
+
+// GAUGE_FILL_NONE is an explicit "draw no fill" sentinel, checked by name in the renderer, not a
+// side effect of the arc-angle comparison: in every static mode the ring has no fill pixel in any
+// level colour, even at the arc's first degree. The animated modes are chrome for the Activity
+// (boot spinner, thinking pulse), not usage, so they still draw over an Unknown ring on purpose.
+static void check_gauge_fill_none() {
+    const GaugeRenderer::GaugeSpec spec = { GAUGE_SESSION_CENTER_X, RING_CY, GAUGE_SESSION_RADIUS_OUTER,
+                                            GAUGE_SESSION_RADIUS_INNER, GAUGE_SESSION_START_DEG,
+                                            GAUGE_SESSION_SWEEP_DEG, true, false };
+    const GaugeRenderer::gauge_mode_t quiet[] = { GaugeRenderer::GAUGE_MODE_NORMAL, GaugeRenderer::GAUGE_MODE_BREATHING,
+                                                  GaugeRenderer::GAUGE_MODE_CYBERPUNK };
+    const uint16_t colors[] = {COLOR_GAUGE_GREEN, COLOR_GAUGE_YELLOW, COLOR_GAUGE_RED, 0x07FF};
+    for (GaugeRenderer::gauge_mode_t m : quiet) {
+        GaugeRenderer::set_mode(m);
+        MemPanel::clear(0);
+        GaugeRenderer::render(spec, GaugeRenderer::GAUGE_FILL_NONE, USAGE_OK);
+        for (uint16_t c : colors) CHECK(ring_pixels(c) == 0);
+        CHECK(ring_pixels(COLOR_GAUGE_BG) > 1000);
+    }
+    GaugeRenderer::set_mode(GaugeRenderer::GAUGE_MODE_PULSE_GREEN);   // activity chrome over an Unknown ring
+    MemPanel::clear(0);
+    GaugeRenderer::render(spec, GaugeRenderer::GAUGE_FILL_NONE, USAGE_OK);
+    CHECK(ring_pixels(COLOR_GAUGE_GREEN) > 1000);
+    GaugeRenderer::set_mode(GaugeRenderer::GAUGE_MODE_NORMAL);
+}
+
+static void check_unknown() {
+    check_unknown_drawn();
+    check_gauge_fill_none();   // clears the panel: after the checks that read the scenario's render
 }
 
 #if HAS_HEADER_STRIP
@@ -352,7 +388,7 @@ static void check_layer_set() {
     v.header.account_count = 2;
     strcpy(v.header.label, "WORK");
     v.header.hidden_dot = HDOT_BRIGHT;
-    const layout_frame_t frame = {&v, false, "", true, true, 0.5f, USAGE_OK};
+    const layout_frame_t frame = {&v, false, "", true, 0.5f, USAGE_OK};
     const Rect all = {0, 0, SCREEN_WIDTH, SCREEN_HEIGHT};
     for (int l = 0; l < LAYER_COUNT; l++) {
         MemPanel::clear(MARK);
@@ -364,6 +400,28 @@ static void check_layer_set() {
                             (l != LAYER_HEADER || Layout::has_header_strip());
         if (painted != expect) { std::printf("FAIL layer %d: layout paints=%d, expected %d\n", l, painted, expect); failures++; }
     }
+}
+
+
+// Unknown is its own state: a valid reading of 0% used is known and draws its number in the level
+// colour; dropping to Unknown (the USB offline path does this after a reading) wipes the number,
+// ring fill, countdown and weekly readout through the incremental render; a reading brings them back.
+static void check_unknown_transitions() {
+    base(); feed({0, 0, 60, 600, false}); DisplayEngine::redraw_all(); render_now();
+    CHECK(text_pixels(COLOR_GAUGE_GREEN) > 0);                 // a real 0% used is a number, not "--"
+    CHECK(extent(COLOR_TEXT_DIM, {PCT_X, PCT_Y, PCT_X + PCT_W, PCT_Y + PCT_H}).n == 0);
+    CHECK(touched_non_black(R_TIMER));                         // its countdown shows
+
+    V.session.known = false; V.weekly.known = false; show(); render_now();
+    check_unknown_drawn();
+
+    // Stale with no value behind it is Unknown, not "~0%": the stale flag must not bring a number back.
+    V.stale = true; show(); render_now();
+    check_unknown_drawn();
+    V.stale = false;
+
+    feed({42, 10, 125, 6000, true}); render_now();             // stale is not unknown: "~42"-style number again
+    CHECK(text_pixels(COLOR_GAUGE_GREEN) > 0 && ring_pixels(COLOR_GAUGE_GREEN) > 0 && touched_non_black(R_TIMER));
 }
 
 static int run_dirty_tests() {
@@ -413,6 +471,7 @@ static int run_dirty_tests() {
     }
     step("back to one account", a_one, {true, true, true, true, true});
 #endif
+    check_unknown_transitions();
     if (failures) { std::printf("%d failure(s) in %s/dirty\n", failures, BOARD_DIR); return 1; }
     std::printf("ok %s/dirty\n", BOARD_DIR);
     return 0;
