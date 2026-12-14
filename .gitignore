@@ -21,3 +21,6 @@ daemon/.venv/
 # CAD: private logo-derived files (Anthropic trademark, never commit/publish)
 hardware/enclosure/private/
 .claude/worktrees/
+
+# Failed display baseline comparison output (tests/display_baseline_test.cpp)
+tests/golden/display/**/*.actual

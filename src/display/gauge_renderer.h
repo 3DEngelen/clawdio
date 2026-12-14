@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "usage_view.h"   // usage_level_t
 
 // =============================================================
 // Gauge Renderer — Circular arc for token usage
@@ -45,9 +46,10 @@ namespace GaugeRenderer {
     // Render a gauge arc directly to the display
     //   spec        - Arc geometry
     //   percentage  - Fill level (0.0 to 1.0)
-    void render(const GaugeSpec &spec, float percentage);
+    //   level       - Threshold level of the usage shown (computed once by the caller)
+    void render(const GaugeSpec &spec, float percentage, usage_level_t level);
 
-    // Get gauge color for a given percentage
-    uint16_t get_color(float percentage);
+    // The one Threshold colour: green / yellow / red for ok / warn / low.
+    uint16_t level_color(usage_level_t level);
 
 } // namespace GaugeRenderer

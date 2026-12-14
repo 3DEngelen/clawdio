@@ -1,7 +1,8 @@
 #include "api_task.h"
 #include "api_client.h"
 #include "../config/config.h"
-#include "../state/app_state.h"
+#include "../state/state_machine.h"
+#include "../wifi/wifi_manager.h"
 #include "../utils/debug.h"
 
 #include <Arduino.h>
@@ -16,7 +17,7 @@ static void _api_task_fn(void *param) {
     ApiClient::init();
     
     // Wait for WiFi before first poll
-    while (g_app_data.wifi_status != APP_WIFI_CONNECTED) {
+    while (WiFiManager::get_status() != APP_WIFI_CONNECTED) {
         vTaskDelay(pdMS_TO_TICKS(500));
     }
     
@@ -40,9 +41,9 @@ static void _api_task_fn(void *param) {
         // Adaptive polling interval
         uint32_t poll_ms = API_POLL_NORMAL_MS;
         
-        if (g_app_data.current_state == STATE_SLEEPING) {
+        if (StateMachine::get_state() == STATE_SLEEPING) {
             poll_ms = API_POLL_SLEEP_MS;
-        } else if (g_app_data.activity != ACTIVITY_IDLE) {
+        } else if (StateMachine::activity() != ACTIVITY_IDLE) {
             poll_ms = API_POLL_ACTIVE_MS;  // Poll faster during activity
         }
         

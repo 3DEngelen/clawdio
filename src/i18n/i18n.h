@@ -7,7 +7,12 @@
 
 namespace I18n {
 
-    // Text for the language in g_app_data.lang (falls back to English).
+    // The language every tr(id) uses. Written by the logic task (the Status payload's 'lang', the
+    // saved preference, the pre-connection language cycle); read from any task. English until set.
+    void set_lang(const char* code);
+    void get_lang(char out[3]);
+
+    // Text for the current language (falls back to English).
     const char* tr(i18n_id_t id);
 
     // Text for an explicit language code.

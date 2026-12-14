@@ -5,7 +5,6 @@
 #include "touch_gesture.h"
 #include "../display/panel.h"
 #include "../display/display_engine.h"
-#include "../state/accounts.h"
 #include "../state/state_machine.h"
 #include "../utils/debug.h"
 
@@ -19,7 +18,7 @@ void TouchInput::poll() {
     const touch_context_t ctx = {
         st == STATE_SLEEPING || st == STATE_YAWNING,
         DisplayEngine::is_focus_mode(),
-        Accounts::count(),
+        DisplayEngine::account_count(),   // from the snapshot the display task last applied
         // Login required belongs to the displayed account, so it must stay
         // swappable or the device traps you on the broken account.
         st == STATE_LOGIN_REQUIRED,
@@ -34,12 +33,17 @@ void TouchInput::poll() {
     switch (action) {
         case TOUCH_WAKE:
             LOG_DISP("Touch: wake");
-            StateMachine::request_wake();
+            StateMachine::post(event_wake());
             break;
         case TOUCH_SWAP:
             LOG_DISP("Touch: swap account");
-            if (Accounts::select(1 - Accounts::displayed())) {
-                StateMachine::on_account_swap();
+            // Posted, not applied here: the logic task picks the other Account on its next
+            // tick (state_machine.h). The gesture already checked that 2 Accounts exist.
+            // A rejected swipe (queue full, see inbox.h) is logged: it can only happen when the
+            // logic task has stalled, and then the log is the only trace of it.
+            if (!StateMachine::post(event_swipe(SWIPE_LEFT))) {
+                LOG_DISP("Touch: swap rejected, inbox full (%lu dropped)",
+                         (unsigned long)StateMachine::inbox().dropped_swipes());
             }
             break;
         default:

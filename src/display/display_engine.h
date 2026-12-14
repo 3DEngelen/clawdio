@@ -1,7 +1,7 @@
 #pragma once
 
 #include <stdint.h>
-#include "../state/app_state.h"
+#include "view_model.h"
 #include "../config/config.h"
 
 // =============================================================
@@ -18,9 +18,7 @@ typedef enum : uint8_t {
     LAYER_WIFI_ICON   = 5,    // WiFi status icon
     LAYER_NOTIFICATION = 6,   // Bottom notification text
     LAYER_WEEKLY_BADGE = 7,   // Secondary 7-day usage readout (always visible)
-#if HAS_HEADER_STRIP
-    LAYER_HEADER      = 8,    // Account strip (Core2 with 2+ accounts only)
-#endif
+    LAYER_HEADER      = 8,    // Account strip (the Core2 layout with 2+ accounts; a no-op elsewhere)
 
     LAYER_COUNT
 } display_layer_t;
@@ -47,51 +45,21 @@ namespace DisplayEngine {
     // Called from the Display Task before render.
     void update();
 
-    // Set the gauge dynamic mode
-    void set_gauge_mode(uint8_t mode); // Using uint8_t to avoid circular inclusion of gauge_renderer.h
-
     // Update sprite buffer with new frame data
     // Called from Animation Task when frame changes
     void update_sprite(const uint16_t *frame_data);
 
-    // Single source of truth for what the gauge/percentage/timer/weekly
-    // badge show. The 5h session data is always the primary gauge/number/
-    // timer; the 7d weekly percentage is always the small secondary badge.
-    // Neither ever toggles or swaps — callers just feed raw telemetry here.
-    void update_tokens(const token_data_t &tokens);
-
-    // Low-level setters below — used internally by update_tokens(), and
-    // for pushing values that aren't tied to session/weekly token data
-    // (e.g. the "0%" placeholder shown before the first API response).
-
-    // Update gauge value (0.0 - 1.0)
-    void update_gauge(float percentage);
-
-    // Update percentage text
-    void update_percentage_text(const char* text);
-
-    // Update timer text (e.g., "4h 12m")
-    void update_timer_text(const char *text);
-
-    // Update WiFi status icon
-    void update_wifi_icon(uint8_t status);  // 0=off, 1=connecting, 2=connected
-
-    // Update notification text
-    void update_notification(const char *text);
-
-    // Set Focus Mode (hides gauge/text, centers mascot, shows large status text)
-    void set_focus_mode(bool enable, const char* status_text = "");
-
-    // Show/hide the percentage/"Used" text block only (gauge ring and mascot
-    // stay put) — used while an activity (thinking/reading/working/compiling)
-    // is animating so the number doesn't visually compete with it.
-    void set_usage_visible(bool visible);
-
-    // Set display brightness (for sleep/wake transitions)
-    void set_brightness(uint8_t brightness);
+    // Show a snapshot of the state machine (ticket #82): the ONLY way the screen's content
+    // changes. The display task copies the published display_view_t (see the state machine module)
+    // and hands it here; nothing else calls into the engine from another task. What differs from
+    // the previous snapshot marks its layers dirty; an identical one does nothing. Display task only.
+    void apply(const display_view_t &view);
 
     // True while the centred-mascot focus layout is showing (boot, offline,
     // errors, sleeping, activity states...). Touch swaps are ignored then.
     bool is_focus_mode();
+
+    // Accounts in the Header strip as last applied (1 until a snapshot says otherwise).
+    uint8_t account_count();
 
 } // namespace DisplayEngine

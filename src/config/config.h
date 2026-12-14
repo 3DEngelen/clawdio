@@ -31,6 +31,7 @@
 
 // --- State Machine Timing ---
 #define LOGIC_TICK_MS      500   // State evaluation interval
+#define INBOX_POLL_MS       50   // Logic task drains the inbox this often between evaluations
 #define IDLE_TIMEOUT_MS    300000  // 5 minutes → yawning → sleeping
 // Just past one ANIM_YAWNING cycle (8*140=1120ms) plus room for the queued
 // ANIM_SURPRISED (8*100=800ms) on the wake path — was 5000ms, which left the
@@ -57,7 +58,7 @@
 // --- API Polling ---
 #define API_POLL_NORMAL_MS   5000   // Normal polling interval
 #define API_POLL_ACTIVE_MS   2000   // While Claude is active
-// g_app_data.activity only updates when this poll fires, and waking up out
+// The Activity only updates when this poll fires, and waking up out
 // of STATE_SLEEPING depends on seeing fresh activity — so this is directly
 // how long a real wake-up can take to even be noticed. Use the ACTIVE tier,
 // not NORMAL: this endpoint is the local daemon, not the rate-limited
