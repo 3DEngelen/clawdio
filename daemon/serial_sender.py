@@ -196,3 +196,34 @@ def parse_usb_args(argv):
     if name is not None:
         return name
     return AUTO_DETECT if "--usb" in argv else None
+
+
+class SenderRunner:
+    """Starts, stops and re-targets the sender as USB settings change (the GUI's
+    counterpart of the CLI's one-shot start). Holds no Qt, so it is testable."""
+
+    def __init__(self, start=start_serial_sender):
+        self._start = start
+        self._stop = None
+        self._target = None  # the settings.sender_port() it is running for
+
+    @property
+    def running(self):
+        return self._stop is not None
+
+    def apply(self, settings):
+        """Makes the running sender match `settings` (a usb_settings.UsbSettings)."""
+        import usb_settings
+        target = usb_settings.sender_port(settings)
+        if target == self._target:
+            return
+        self.stop()
+        if target is not None:
+            _sender, self._stop = self._start(port_name=target or None)
+            self._target = target
+
+    def stop(self):
+        if self._stop is not None:
+            self._stop.set()
+        self._stop = None
+        self._target = None

@@ -938,6 +938,44 @@ class SettingsPage(QWidget):
 
         root.addWidget(thresholds_card)
 
+        # --- USB transport (Daemon-side; not a Device setting) ----------
+        self._usb_settings = gui_settings.load_usb_settings()
+        usb_card = QFrame()
+        usb_card.setObjectName("card")
+        usb_layout = QVBoxLayout(usb_card)
+        self.usb_title = QLabel()
+        self.usb_title.setObjectName("sectionLabel")
+        usb_layout.addWidget(self.usb_title)
+        self.usb_help = QLabel()
+        self.usb_help.setWordWrap(True)
+        usb_layout.addWidget(self.usb_help)
+        self.usb_check = QCheckBox()
+        self.usb_check.setChecked(self._usb_settings.enabled)
+        self.usb_check.toggled.connect(self._on_usb_enabled_toggled)
+        usb_layout.addWidget(self.usb_check)
+        usb_row = QHBoxLayout()
+        self.usb_port_label = QLabel()
+        usb_row.addWidget(self.usb_port_label)
+        self.usb_port_combo = QComboBox()
+        self.usb_port_combo.setEditable(True)  # a port not in the list can be typed
+        self.usb_port_combo.setMinimumWidth(180)
+        usb_row.addWidget(self.usb_port_combo)
+        self.usb_refresh_button = QPushButton()
+        self.usb_refresh_button.clicked.connect(self._refresh_usb_ports)
+        usb_row.addWidget(self.usb_refresh_button)
+        usb_row.addStretch(1)
+        usb_layout.addLayout(usb_row)
+        self.usb_error_label = QLabel()
+        self.usb_error_label.setWordWrap(True)
+        self.usb_error_label.setStyleSheet(f"color: {GAUGE_RED};")
+        self.usb_error_label.setVisible(False)
+        usb_layout.addWidget(self.usb_error_label)
+        root.addWidget(usb_card)
+        self._usb_error = []
+        self._refresh_usb_ports()
+        self.usb_port_combo.activated.connect(lambda _i: self._on_usb_port_chosen())
+        self.usb_port_combo.lineEdit().editingFinished.connect(self._on_usb_port_chosen)
+
         about = QFrame()
         about.setObjectName("card")
         about_layout = QVBoxLayout(about)
@@ -987,6 +1025,13 @@ class SettingsPage(QWidget):
         for name in device_settings.THRESHOLD_RANGES:
             getattr(self, f"token_{name}_unset").setText(i18n.tr("settings.token_unset"))
         self._render_threshold_error()
+        self.usb_title.setText(i18n.tr("settings.usb_title"))
+        self.usb_help.setText(i18n.tr("settings.usb_help"))
+        self.usb_check.setText(i18n.tr("settings.usb_enable"))
+        self.usb_port_label.setText(i18n.tr("settings.usb_port_label"))
+        self.usb_refresh_button.setText(i18n.tr("settings.usb_refresh"))
+        self._relabel_usb_auto()
+        self._render_usb_error()
         self.autostart_check.setText(i18n.tr("settings.autostart_label"))
         self.tray_check.setText(i18n.tr("settings.tray_label"))
         self.about_title.setText(i18n.tr("settings.about_title"))
@@ -1096,6 +1141,57 @@ class SettingsPage(QWidget):
         params = {k: (i18n.tr(f"settings.threshold.{v}") if k in ("name", "a", "b") else v)
                   for k, v in reason.params.items()}
         return i18n.tr(reason.key, **params)
+
+    # The rules live in usb_settings; these only show and apply the result.
+    def _relabel_usb_auto(self):
+        if self.usb_port_combo.count() and self.usb_port_combo.itemData(0) == "":
+            self.usb_port_combo.setItemText(0, i18n.tr("settings.usb_auto"))
+
+    def _refresh_usb_ports(self):
+        """Rebuilds the picker: Auto-detect, the ports found now, and the stored port."""
+        stored = self._usb_settings.port
+        ports = self.controller.list_usb_ports()
+        if stored and stored not in ports:
+            ports.append(stored)
+        combo = self.usb_port_combo
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(i18n.tr("settings.usb_auto"), "")
+        for name in ports:
+            combo.addItem(name, name)
+        combo.setCurrentIndex(max(0, combo.findData(stored)))
+        combo.blockSignals(False)
+
+    def _chosen_usb_port(self):
+        combo = self.usb_port_combo
+        text = combo.currentText().strip()
+        if combo.currentIndex() >= 0 and text == combo.itemText(combo.currentIndex()):
+            data = combo.itemData(combo.currentIndex())
+            return data if data is not None else text
+        return text  # typed by hand
+
+    def _on_usb_enabled_toggled(self, checked):
+        self._show_usb_settings(replace(self._usb_settings, enabled=checked))
+
+    def _on_usb_port_chosen(self):
+        self._show_usb_settings(replace(self._usb_settings, port=self._chosen_usb_port()))
+
+    def _show_usb_settings(self, settings):
+        try:
+            gui_settings.save_usb_settings(settings)
+        except device_settings.InvalidSettings as e:
+            self._usb_error = e.reasons  # never stored; the sender keeps its last settings
+            self._render_usb_error()
+            return
+        self._usb_error = []
+        self._render_usb_error()
+        self._usb_settings = settings
+        self.controller.set_usb_settings(settings)
+
+    def _render_usb_error(self):
+        reasons = getattr(self, "_usb_error", [])
+        self.usb_error_label.setText(" ".join(self._reason_text(r) for r in reasons))
+        self.usb_error_label.setVisible(bool(reasons))
 
     def _on_autostart_toggled(self, checked):
         ok = gui_settings.set_start_with_windows(checked)
