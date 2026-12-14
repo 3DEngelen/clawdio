@@ -48,6 +48,15 @@ ascii_only_language_files() {
   fi
 }
 
+# The hero layout draws the Header strip from the view model's snapshot: it must not
+# reach for Accounts (the lock is taken once, in the compositor's _sync_header).
+hero_layout_takes_no_lock() {
+  if grep -n 'Accounts::\|accounts\.h' src/display/hero_layout.cpp src/display/hero_layout.h; then
+    echo "hero layout must not use Accounts; read view->header"
+    return 1
+  fi
+}
+
 # Baseline renders of the display engine per Board: the real engine draws into an
 # in-memory Panel (tests/host/) and each scenario is compared with its golden file in
 # tests/golden/display/<board>/. After a change to how a layout looks ON PURPOSE:
@@ -65,7 +74,7 @@ display_baseline_test() {
   "$CXX" -std=c++17 -Wall -ffp-contract=off -include tests/host/shim/host_prelude.h \
     -I tests/host/shim -I tests/host -I "src/boards/$board" "${extra[@]}" -I src/display -DCLAWDIO_LANG_PT \
     tests/display_baseline_test.cpp tests/host/mem_panel.cpp tests/host/host_stubs.cpp \
-    src/display/display_engine.cpp src/display/gauge_renderer.cpp src/display/text_renderer.cpp \
+    src/display/display_engine.cpp src/display/hero_layout.cpp src/display/gauge_renderer.cpp src/display/text_renderer.cpp \
     src/display/icons.cpp src/i18n/i18n.cpp src/i18n/lang_en.cpp "${langs[@]}" \
     -o "$OUT/display_baseline_$board" || return 1
   local flag=(); [ -n "${UPDATE_GOLDEN:-}" ] && flag=(--update)
@@ -82,6 +91,8 @@ step touch_gesture_test host_test touch_gesture_test src/input
 step header_strip_test host_test header_strip_test src/display
 step usage_view_test host_test usage_view_test src/display
 step health_view_test host_test health_view_test src/display
+step text_wrap_test host_test text_wrap_test src/display
+step hero_layout_takes_no_lock hero_layout_takes_no_lock
 step html_escape_test host_test html_escape_test src/utils
 step i18n_core_test host_test i18n_core_test src/i18n
 step status_payload_test status_payload_test

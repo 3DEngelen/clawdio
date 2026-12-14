@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 // =============================================================
 // Core2 board layout — M5Stack Core2 v1.3, 320x240 ILI9342C
 // "Hero + bottom bar": 176px mascot left, the session arc top-right showing
@@ -144,6 +146,43 @@
 #define HERO_STRIP_MSG_CLEAR_Y     178
 #define HERO_STRIP_MSG_CLEAR_H     36
 #define HERO_STRIP_DIVIDER_Y       0     // none
+
+// --- The hero layout's vertical/weekly/message geometry as one struct ---
+// display/hero_layout.cpp reads these two instead of the ~30 HERO_* and HERO_STRIP_* macros
+// above (which stay the place the numbers are tuned). One account uses HERO_ONE, two or more
+// (the header strip shows) use HERO_STRIP.
+struct hero_layout_t {
+    int16_t arc_cy, pct_y, left_y, label_y, reset_y, timer_clear_y, timer_clear_h;
+    int16_t week_label_x, week_label_y, week_reset_x, week_reset_y;
+    uint8_t week_label_scale;
+    bool    week_reset_right;
+    int16_t bar_x, bar_y, bar_w, bar_h;
+    int16_t week_clear_x, week_clear_y, week_clear_w, week_clear_h;
+    int16_t msg_y, msg_clear_y, msg_clear_h, divider_y;
+    int16_t msg_x, msg_clear_x, msg_clear_w;
+    int16_t msg_wrap_w;   // 0 = one centred line, else word-wrap to this width
+};
+
+static const hero_layout_t HERO_ONE = {
+    HERO_ARC_CY, HERO_PCT_Y, HERO_LEFT_Y, HERO_LABEL_Y, HERO_RESET_Y, HERO_TIMER_CLEAR_Y, HERO_TIMER_CLEAR_H,
+    HERO_WEEK_LABEL_X, HERO_WEEK_LABEL_Y, HERO_WEEK_RESET_X, HERO_WEEK_RESET_Y,
+    HERO_WEEK_LABEL_SCALE, HERO_WEEK_RESET_RIGHT != 0,
+    HERO_BAR_X, HERO_BAR_Y, HERO_BAR_W, HERO_BAR_H,
+    HERO_WEEK_CLEAR_X, HERO_WEEK_CLEAR_Y, HERO_WEEK_CLEAR_W, HERO_WEEK_CLEAR_H,
+    HERO_MSG_Y, HERO_MSG_CLEAR_Y, HERO_MSG_CLEAR_H, HERO_DIVIDER_Y,
+    HERO_MSG_CENTER_X, 0, SCREEN_WIDTH, 0,
+};
+
+static const hero_layout_t HERO_STRIP = {
+    HERO_STRIP_ARC_CY, HERO_STRIP_PCT_Y, HERO_STRIP_LEFT_Y, HERO_STRIP_LABEL_Y, HERO_STRIP_RESET_Y,
+    HERO_STRIP_TIMER_CLEAR_Y, HERO_STRIP_TIMER_CLEAR_H,
+    HERO_STRIP_WEEK_LABEL_X, HERO_STRIP_WEEK_LABEL_Y, HERO_STRIP_WEEK_RESET_X, HERO_STRIP_WEEK_RESET_Y,
+    HERO_STRIP_WEEK_LABEL_SCALE, HERO_STRIP_WEEK_RESET_RIGHT != 0,
+    HERO_STRIP_BAR_X, HERO_STRIP_BAR_Y, HERO_STRIP_BAR_W, HERO_STRIP_BAR_H,
+    HERO_STRIP_WEEK_CLEAR_X, HERO_STRIP_WEEK_CLEAR_Y, HERO_STRIP_WEEK_CLEAR_W, HERO_STRIP_WEEK_CLEAR_H,
+    HERO_STRIP_MSG_Y, HERO_STRIP_MSG_CLEAR_Y, HERO_STRIP_MSG_CLEAR_H, HERO_STRIP_DIVIDER_Y,
+    HERO_STRIP_MSG_X, HERO_STRIP_MSG_CLEAR_X, HERO_STRIP_MSG_CLEAR_W, HERO_STRIP_MSG_W,
+};
 
 #define HEADER_CLEAR_X       24    // strip redraw leaves the WiFi icon (x 8..19) alone
 #define HEADER_LABEL_X       76    // centre of the account label

@@ -10,8 +10,10 @@
 // fills it, the compositor consumes it. Pure, no hardware, no lock: the
 // Header strip reads Accounts through the snapshot below, never directly.
 //
-// Not wired into the engine yet (#75 only introduces it). Zero-initialised
-// (`display_view_t v = {};`) means Unknown usage, never 0%.
+// The compositor (display_engine.cpp) keeps one of these and hands it to the Board layout
+// (Core2: hero_layout.cpp). Zero-initialised (`display_view_t v = {};`) means Unknown usage,
+// never 0%; the engine's own pre-reading placeholder is the documented exception recorded by
+// the baseline renders.
 // =============================================================
 
 #include <stdint.h>
