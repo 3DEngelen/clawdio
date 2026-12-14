@@ -38,9 +38,9 @@ void TouchInput::poll() {
             break;
         case TOUCH_SWAP:
             LOG_DISP("Touch: swap account");
-            if (Accounts::select(1 - Accounts::displayed())) {
-                StateMachine::on_account_swap();
-            }
+            // Posted, not applied here: the logic task picks the other Account on its next
+            // tick (state_machine.h). The gesture already checked that 2 Accounts exist.
+            StateMachine::post(event_swipe(SWIPE_LEFT));
             break;
         default:
             break;

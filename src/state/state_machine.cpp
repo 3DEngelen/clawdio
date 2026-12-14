@@ -3,6 +3,8 @@
 #include "state_transition.h"
 #include "../i18n/i18n.h"
 #include "accounts.h"
+#include "inbox_lock.h"
+#include "../api/status_payload.h"
 #include "../animation/anim_engine.h"
 #include "../display/display_engine.h"
 #include "../display/contextual_messenger.h"
@@ -19,8 +21,9 @@
 // The rules live in state_transition.cpp (pure, host-tested); this file reads the
 // shared data into the rules' inputs and applies what they return to the engines.
 static transition_state_t _st = transition_initial(0);
+static Inbox       _inbox(inbox_platform_lock());
 static bool        _debug_override = false;
-static volatile bool _swap_requested = false;  // set by the display task (touch swap), consumed by evaluate()
+static volatile bool _swap_requested = false;  // set while applying a swipe event, consumed by evaluate()
 static volatile bool _wake_requested = false;  // set by the display task (touch), consumed by evaluate()
 
 // --- State name strings ---
@@ -102,12 +105,12 @@ static void _apply_display_chrome(app_state_t new_state) {
 }
 
 // --- Apply state change ---
-static void _apply_state(app_state_t new_state) {
+static void _apply_state(app_state_t new_state, uint32_t now) {
     if (new_state == _st.current) return;
 
     const app_state_t old_state = _st.current;
     const state_anim_map_t *map = get_state_anim_map(new_state);
-    const transition_enter_plan_t plan = transition_enter(_st, new_state, millis(), map);
+    const transition_enter_plan_t plan = transition_enter(_st, new_state, now, map);
 
     g_app_data.previous_state = old_state;
     g_app_data.current_state = new_state;
@@ -138,7 +141,7 @@ void StateMachine::init() {
 
 static uint32_t _random_bits(void *) { return esp_random(); }
 
-bool StateMachine::evaluate() {
+static bool _evaluate(uint32_t now) {
     if (_debug_override) return false;
 
     transition_inputs_t in;
@@ -165,7 +168,7 @@ bool StateMachine::evaluate() {
     _wake_requested = false;
 
     transition_random_t rng = { _random_bits, nullptr };
-    const transition_result_t r = transition_evaluate(_st, in, millis(), rng);
+    const transition_result_t r = transition_evaluate(_st, in, now, rng);
 
     if (r.consume_weekly_reset)  g_app_data.weekly_reset = false;
     if (r.consume_first_message) g_app_data.first_message_today = false;
@@ -173,14 +176,16 @@ bool StateMachine::evaluate() {
     if (r.deep_sleep_text)       DisplayEngine::set_focus_mode(true, "...");
 
     if (r.changed) {
-        _apply_state(r.next);
+        _apply_state(r.next, now);
         return true;
     }
     return false;
 }
 
+bool StateMachine::evaluate() { return _evaluate(millis()); }
+
 void StateMachine::force_state(app_state_t new_state) {
-    _apply_state(new_state);
+    _apply_state(new_state, millis());
 }
 
 app_state_t StateMachine::get_state() {
@@ -192,14 +197,16 @@ const char* StateMachine::state_name(app_state_t state) {
     return "UNKNOWN";
 }
 
-void StateMachine::enter_debug_state(app_state_t state) {
+static void _enter_debug_state(app_state_t state, uint32_t now) {
     _debug_override = true;
-    force_state(state);
+    _apply_state(state, now);
     // force_state()/_apply_state() no-ops if `state` is already current —
     // re-apply chrome unconditionally so re-selecting the on-screen
     // expression still (re)engages the debug "just the mascot" look.
     _apply_display_chrome(_st.current);
 }
+
+void StateMachine::enter_debug_state(app_state_t state) { _enter_debug_state(state, millis()); }
 
 void StateMachine::exit_debug_override() {
     _debug_override = false;
@@ -237,4 +244,117 @@ void StateMachine::on_link_failure(const char *message, bool usage_invalid) {
         g_app_data.last_error[sizeof(g_app_data.last_error) - 1] = '\0';
     }
     g_app_data.activity = ACTIVITY_ERROR;
+}
+
+// --- Inbox: post from any task, apply in the logic task's tick ---
+
+static void _copy_str(char *dst, size_t n, const char *src) {
+    strncpy(dst, src, n - 1);
+    dst[n - 1] = '\0';
+}
+
+// Writes one parsed account's raw readings into its slot. Fields the payload omits keep
+// their last value. What the reading means (Activity for an error code, Celebration on a
+// Weekly window reset) is on_account_reading().
+static void _apply_account(uint8_t index, const status_account_t &p) {
+    account_t &a = Accounts::slot(index);
+    const uint8_t prev_session = a.session_pct, prev_weekly = a.weekly_pct;
+
+    if (p.has_s) a.session_pct = p.s;
+    if (p.has_sr) a.session_reset_min = p.sr;
+    if (p.has_w) a.weekly_pct = p.w;
+    if (p.has_wr) a.weekly_reset_min = p.wr;
+    if (p.has_ok) a.valid = p.ok;
+    if (p.has_st) a.stale = p.st;
+    if (p.has_lbl) _copy_str(a.label, sizeof(a.label), p.lbl);
+
+    a.err[0] = '\0';
+    if (p.has_err) _copy_str(a.err, sizeof(a.err), p.err);
+
+    // Usage-source health. Absent from old daemons: the slot keeps "" and
+    // nothing about the display changes.
+    if (p.has_pi) a.poll_sec = p.pi;
+    if (p.has_hs) _copy_str(a.hs, sizeof(a.hs), p.hs);
+
+    a.activity = p.act;
+    StateMachine::on_account_reading(index, index == Accounts::displayed(), a, prev_session, prev_weekly, p.has_err);
+}
+
+// Applies one parsed Status payload (logic task). This is what the API client used to do
+// field by field on its own task.
+static void _apply_status(const status_payload_t &sp, uint32_t now) {
+    // Slots, bind and publish form one step: a touch swap must not see (or bind)
+    // half-updated slots. Nothing below blocks.
+    Accounts::Guard accounts_guard;
+    Accounts::set_count(sp.has_a2 ? 2 : 1);
+    _apply_account(0, sp.account[0]);
+    if (sp.has_a2) _apply_account(1, sp.account[1]);
+
+    if (sp.account[0].has_pi) g_app_data.tokens.poll_interval_sec = sp.account[0].pi;
+
+    // GUI-configurable usage-% thresholds (Settings page). Omitted entirely by payloads
+    // that don't set them (e.g. the CLI): the field keeps whatever it was (config.h's
+    // TOKEN_*_PCT on first boot).
+    if (sp.has_twp) g_app_data.tokens.warning_pct = sp.twp;
+    if (sp.has_tlp) g_app_data.tokens.low_pct = sp.tlp;
+    if (sp.has_tcp) g_app_data.tokens.critical_pct = sp.tcp;
+
+    if (sp.has_src) _copy_str(g_app_data.tokens.source, sizeof(g_app_data.tokens.source), sp.src);
+    else            strcpy(g_app_data.tokens.source, "api");
+
+    // 'lang': UI language. Omitted payloads (e.g. from the CLI) leave the current value
+    // untouched: a single dropped or malformed packet must not flip the language back.
+    if (sp.has_lang) _copy_str(g_app_data.lang, sizeof(g_app_data.lang), sp.lang);
+
+    if (sp.has_det) _copy_str(g_app_data.activity_detail, sizeof(g_app_data.activity_detail), sp.det);
+    else            g_app_data.activity_detail[0] = '\0';
+
+    // Rebind the displayed account into g_app_data (tokens, activity, error), then show it.
+    // 'det' belongs to account 1 and is cleared by bind() when account 2 is displayed.
+    Accounts::set_link_ok(true);
+    Accounts::bind();
+    Accounts::publish();
+
+    g_app_data.tokens.fresh = true;
+    g_app_data.last_api_update_ms = now;
+
+    LOG_API("Status: 5h=%d%% (reset %luh %02lum), 7d=%d%%",
+            g_app_data.tokens.session_pct,
+            (unsigned long)(g_app_data.tokens.session_reset_min / 60), (unsigned long)(g_app_data.tokens.session_reset_min % 60),
+            g_app_data.tokens.weekly_pct);
+}
+
+bool StateMachine::post(const event_t &e) { return _inbox.post(e); }
+
+Inbox &StateMachine::inbox() { return _inbox; }
+
+void StateMachine::apply_pending(uint32_t now_ms) {
+    // The event is a local copy: the inbox lock is not held while it is applied.
+    event_t e;
+    while (_inbox.take(e)) {
+        switch (e.kind) {
+            case EVENT_STATUS:
+                _apply_status(e.status, now_ms);
+                break;
+            case EVENT_SWIPE:
+                // Left and right both pick "the other Account": at most two exist. The
+                // Displayed account is not persisted (ADR 0003); boot shows account 1.
+                if (Accounts::select(1 - Accounts::displayed())) on_account_swap();
+                break;
+            case EVENT_DEBUG:
+                // Control-panel debug override: force any single state on screen (the
+                // payload's readings were applied above, this only controls what the
+                // machine and display show). "auto" hands control back.
+                if (e.debug.force == FORCE_AUTO) exit_debug_override();
+                else                              _enter_debug_state(e.debug.state, now_ms);
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+bool StateMachine::tick(uint32_t now_ms) {
+    apply_pending(now_ms);
+    return _evaluate(now_ms);
 }

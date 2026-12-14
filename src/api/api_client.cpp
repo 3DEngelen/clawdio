@@ -75,38 +75,6 @@ void ApiClient::reset_discovery() {
     _dynamic_endpoint = "";
 }
 
-static void _copy_str(char *dst, size_t n, const char *src) {
-    strncpy(dst, src, n - 1);
-    dst[n - 1] = '\0';
-}
-
-// Writes one parsed account's raw readings into its slot. Fields the payload omits keep
-// their last value. What the reading means (Activity for an error code, Celebration on a
-// Weekly window reset) is the state machine's: on_account_reading().
-static void _apply_account(uint8_t index, const status_account_t &p) {
-    account_t &a = Accounts::slot(index);
-    const uint8_t prev_session = a.session_pct, prev_weekly = a.weekly_pct;
-
-    if (p.has_s) a.session_pct = p.s;
-    if (p.has_sr) a.session_reset_min = p.sr;
-    if (p.has_w) a.weekly_pct = p.w;
-    if (p.has_wr) a.weekly_reset_min = p.wr;
-    if (p.has_ok) a.valid = p.ok;
-    if (p.has_st) a.stale = p.st;
-    if (p.has_lbl) _copy_str(a.label, sizeof(a.label), p.lbl);
-
-    a.err[0] = '\0';
-    if (p.has_err) _copy_str(a.err, sizeof(a.err), p.err);
-
-    // Usage-source health. Absent from old daemons: the slot keeps "" and
-    // nothing about the display changes.
-    if (p.has_pi) a.poll_sec = p.pi;
-    if (p.has_hs) _copy_str(a.hs, sizeof(a.hs), p.hs);
-
-    a.activity = p.act;
-    StateMachine::on_account_reading(index, index == Accounts::displayed(), a, prev_session, prev_weekly, p.has_err);
-}
-
 bool ApiClient::fetch_status() {
     if (g_app_data.wifi_status != APP_WIFI_CONNECTED) {
         Accounts::set_link_ok(false);
@@ -147,56 +115,14 @@ bool ApiClient::fetch_status() {
         return false;
     }
 
-    // Slots, bind and publish form one step: a touch swap from the display
-    // task must not see (or bind) half-updated slots. Held to the end of the
-    // function; nothing below blocks.
-    Accounts::Guard accounts_guard;
-    Accounts::set_count(sp.has_a2 ? 2 : 1);
-    _apply_account(0, sp.account[0]);
-    if (sp.has_a2) _apply_account(1, sp.account[1]);
-
-    if (sp.account[0].has_pi) g_app_data.tokens.poll_interval_sec = sp.account[0].pi;
-
-    // GUI-configurable usage-% thresholds (Settings page). Omitted entirely
-    // by payloads that don't set them (e.g. the CLI) - the field just keeps
-    // whatever it was (config.h's TOKEN_*_PCT on first boot), same pattern
-    // as 'lang' below.
-    if (sp.has_twp) g_app_data.tokens.warning_pct = sp.twp;
-    if (sp.has_tlp) g_app_data.tokens.low_pct = sp.tlp;
-    if (sp.has_tcp) g_app_data.tokens.critical_pct = sp.tcp;
-
-    if (sp.has_src) _copy_str(g_app_data.tokens.source, sizeof(g_app_data.tokens.source), sp.src);
-    else            strcpy(g_app_data.tokens.source, "api");
-
-    // 'lang': UI language (e.g. "en", "pt", "nl"; unknown codes fall back to English) for on-screen text. Omitted payloads
-    // (e.g. from the CLI, which has no language concept) leave the current
-    // value untouched rather than resetting to the default — a single
-    // dropped/malformed packet shouldn't flip the language back.
-    if (sp.has_lang) _copy_str(g_app_data.lang, sizeof(g_app_data.lang), sp.lang);
-
-    if (sp.has_det) _copy_str(g_app_data.activity_detail, sizeof(g_app_data.activity_detail), sp.det);
-    else            g_app_data.activity_detail[0] = '\0';
-
-    // Rebind the displayed account into g_app_data (tokens, activity, error),
-    // then show it. 'det' belongs to account 1 and is cleared by bind() when
-    // account 2 is displayed.
-    Accounts::set_link_ok(true);
-    Accounts::bind();
-    Accounts::publish();
-
-    g_app_data.tokens.fresh = true;
-    g_app_data.last_api_update_ms = millis();
-
-    LOG_API("Status: 5h=%d%% (reset %luh %02lum), 7d=%d%%",
-            g_app_data.tokens.session_pct,
-            g_app_data.tokens.session_reset_min / 60, g_app_data.tokens.session_reset_min % 60,
-            g_app_data.tokens.weekly_pct);
-
-    // Control-panel debug override: force any single state on screen
-    // (act/s/w above still get applied normally — this just controls what
-    // the state machine + display show). "auto" hands control back.
-    if (sp.force == FORCE_AUTO)       StateMachine::exit_debug_override();
-    else if (sp.force == FORCE_STATE) StateMachine::enter_debug_state(sp.forced_state);
+    // Everything below the parse belongs to the logic task: the payload is posted as one
+    // event and applied on its next tick (state_machine.h has the threading rules). The
+    // debug override is its own event, no longer applied on this task. post() copies the
+    // event under a short critical section and never blocks; a newer payload replaces an
+    // unapplied older one (latest wins).
+    StateMachine::post(event_status(sp));
+    if (sp.force == FORCE_AUTO)       StateMachine::post(event_debug_auto());
+    else if (sp.force == FORCE_STATE) StateMachine::post(event_debug_state(sp.forced_state));
 
     return true;
 }
