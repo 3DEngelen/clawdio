@@ -13,7 +13,7 @@ Labels used below: **[doc]** means an official source says so (linked). **[repo]
 
 ## What the Windows app does today
 
-The "Windows app" is ClawdIO Desktop: a PyQt6 tray GUI ([daemon/gui/app_gui.py](../daemon/gui/app_gui.py)) packaged by PyInstaller and Inno Setup ([installer/clawdio.spec](../installer/clawdio.spec) L47-64). It wraps the flat Python modules in `daemon/`. (The nested `daemon/daemon/` copy is stale; the installer builds from `daemon/` ([installer/clawdio.spec](../installer/clawdio.spec) L47).) The CLI (`daemon/cli.py`) runs the same core.
+The "Windows app" is ClawdIO Desktop: a PyQt6 tray GUI ([daemon/gui/app_gui.py](../daemon/gui/app_gui.py)) packaged by PyInstaller and Inno Setup ([installer/clawdio.spec](../installer/clawdio.spec) L47-64). It wraps the flat Python modules in `daemon/`. The CLI (`daemon/cli.py`) runs the same core.
 
 ### 1. Usage data (session 5h / weekly 7d)
 

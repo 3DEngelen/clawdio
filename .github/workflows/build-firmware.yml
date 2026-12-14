@@ -86,56 +86,19 @@ jobs:
         working-directory: daemon
         run: python -m pytest -q
 
+  daemon-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/ruff-action@v3
+        with:
+          src: daemon
+
   host-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: PlatformIO env lister (CI matrix)
-        run: python3 tests/pio_envs_test.py
-
-      - name: Touch gesture recognizer
-        run: |
-          g++ -std=c++17 -Wall -I src/input tests/touch_gesture_test.cpp -o touch_gesture_test
-          ./touch_gesture_test
-
-      - name: Header strip logic
-        run: |
-          g++ -std=c++17 -Wall -I src/display tests/header_strip_test.cpp -o header_strip_test
-          ./header_strip_test
-
-      - name: Remaining-usage view logic
-        run: |
-          g++ -std=c++17 -Wall -I src/display tests/usage_view_test.cpp -o usage_view_test
-          ./usage_view_test
-
-      - name: Usage-source health view logic
-        run: |
-          g++ -std=c++17 -Wall -I src/display tests/health_view_test.cpp -o health_view_test
-          ./health_view_test
-
-      - name: HTML escaping of user-supplied text
-        run: |
-          g++ -std=c++17 -Wall -I src/utils tests/html_escape_test.cpp -o html_escape_test
-          ./html_escape_test
-
-      - name: Language lookup, fallback and cycle logic
-        run: |
-          g++ -std=c++17 -Wall -I src/i18n tests/i18n_core_test.cpp -o i18n_core_test
-          ./i18n_core_test
-
-      - name: Status payload parser (golden fixtures)
-        run: |
-          # ArduinoJson single header, same major as platformio.ini; fetched, never committed.
-          mkdir -p "$RUNNER_TEMP/arduinojson"
-          curl -fsSL -o "$RUNNER_TEMP/arduinojson/ArduinoJson.h" \
-            https://github.com/bblanchon/ArduinoJson/releases/download/v7.4.3/ArduinoJson-v7.4.3.h
-          g++ -std=c++17 -Wall -I src/api -I "$RUNNER_TEMP/arduinojson" \
-            tests/status_payload_test.cpp src/api/status_payload.cpp -o status_payload_test
-          ./status_payload_test tests/fixtures/status
-
-      - name: Language files are ASCII only
-        run: |
-          if LC_ALL=C grep -n $'[^\t -~]' src/i18n/*; then
-            echo "Non-ASCII text in src/i18n (the on-device font has no accents)"; exit 1
-          fi
+      - name: Host tests (tests/run_host_tests.sh)
+        run: bash tests/run_host_tests.sh

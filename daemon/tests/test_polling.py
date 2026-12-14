@@ -1,4 +1,3 @@
-import pytest
 
 from polling import WINDOW_SECONDS, PollConfig, PollPolicy
 

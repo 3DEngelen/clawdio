@@ -39,7 +39,6 @@ except ImportError:
 
 from dotenv import load_dotenv
 
-import server
 import status_payload
 import daemon as daemon_core
 from jsonl_watcher import JsonlWatcher

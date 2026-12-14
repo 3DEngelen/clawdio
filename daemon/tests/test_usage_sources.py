@@ -172,7 +172,8 @@ def test_env_flag_and_default(monkeypatch):
 
 
 def test_poller_default_sources_fall_back_and_publish_same_shape(monkeypatch):
-    import daemon, server
+    import daemon
+    import server
     from accounts import Account
     from test_poller import FakeWatcher
 

@@ -26,7 +26,7 @@ def test_placeholders_match_across_languages():
     def fields(text):
         return {f for _, f, _, _ in string.Formatter().parse(text) if f}
 
-    mismatched = [k for k, e in i18n.STRINGS.items() if len({frozenset(fields(e[l])) for l in LANGUAGES}) != 1]
+    mismatched = [k for k, e in i18n.STRINGS.items() if len({frozenset(fields(e[lang])) for lang in LANGUAGES}) != 1]
     assert mismatched == []
 
 
