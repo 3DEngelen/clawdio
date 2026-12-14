@@ -40,6 +40,13 @@ status_payload_test() {
     "$OUT/status_payload_test" tests/fixtures/status
 }
 
+# Firmware default Thresholds against the fixture the Daemon test shares.
+default_thresholds_test() {
+  "$CXX" -std=c++17 -Wall -I src/config -I src/boards/core2 \
+    tests/default_thresholds_test.cpp -o "$OUT/default_thresholds_test" &&
+    "$OUT/default_thresholds_test" tests/fixtures/settings/default_thresholds.json
+}
+
 # The on-device font has no accents.
 ascii_only_language_files() {
   if LC_ALL=C grep -n $'[^\t -~]' src/i18n/*; then
@@ -56,6 +63,7 @@ step health_view_test host_test health_view_test src/display
 step html_escape_test host_test html_escape_test src/utils
 step i18n_core_test host_test i18n_core_test src/i18n
 step status_payload_test status_payload_test
+step default_thresholds_test default_thresholds_test
 step ascii_only_language_files ascii_only_language_files
 
 if [ "${#failed[@]}" -gt 0 ]; then

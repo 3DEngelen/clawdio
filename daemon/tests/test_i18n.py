@@ -120,52 +120,28 @@ def test_server_sends_the_configured_language(code):
     assert server.app.test_client().get("/api/status").get_json()["lang"] == code
 
 
-# --- Device language: its own setting, "use the Device's own setting" by default
+# --- Device language: rules are tested without Qt in test_device_settings.py;
+# here only that the Qt backend feeds the module the way the old wrapper stored it.
 
-def test_device_language_defaults_to_the_devices_own_setting(fake_settings):
-    assert settings.get_device_language() is None
-
-
-@pytest.mark.parametrize("code", LANGUAGES)
-def test_device_language_round_trips_and_can_be_unset(fake_settings, code):
-    settings.set_device_language(code)
-    assert settings.get_device_language() == code
-    settings.set_device_language(None)
-    assert settings.get_device_language() is None
-
-
-def test_unknown_device_language_means_the_devices_own_setting(fake_settings):
-    settings.set_device_language("xx")
-    assert settings.get_device_language() is None
-
-
-def test_existing_install_with_a_stored_language_keeps_it_for_the_device(fake_settings):
-    fake_settings.values["language"] = "pt"
-    assert settings.get_device_language() == "pt"
-
-
-def test_existing_install_with_a_stored_english_moves_to_the_devices_own_setting(fake_settings):
-    # English was what the old Daemon always sent, so a stored "en" can't be told
-    # from "never chose": it must not keep overwriting the Setup portal's language.
-    fake_settings.values["language"] = "en"
-    assert settings.get_device_language() is None
-    assert fake_settings.values["device_language"] == settings.DEVICE_OWN_LANGUAGE
-
-
-def test_choosing_the_devices_own_setting_beats_the_old_stored_language(fake_settings):
-    fake_settings.values["language"] = "pt"
-    settings.set_device_language(None)
-    assert settings.get_device_language() is None
+def test_qt_backend_loads_and_saves_device_settings(fake_settings):
+    fake_settings.values["language"] = "pt"  # an old install
+    assert settings.load_device_settings().language == "pt"
+    settings.save_device_settings(settings.load_device_settings().with_threshold("warning", 40))
+    assert fake_settings.values["token_warning_pct"] == 40
+    assert fake_settings.values["device_language"] == "pt"
 
 
 def test_gui_language_change_does_not_set_the_device_language(fake_settings):
-    assert settings.get_device_language() is None  # read at startup, as the app does
+    assert settings.load_device_settings().language is None  # read at startup, as the app does
     settings.set_language("nl")
-    assert settings.get_device_language() is None
+    assert settings.load_device_settings().language is None
 
 
-def test_existing_install_language_is_frozen_on_first_read(fake_settings):
-    fake_settings.values["language"] = "pt"
-    assert settings.get_device_language() == "pt"
-    settings.set_language("nl")
-    assert settings.get_device_language() == "pt"
+def test_every_invalid_settings_reason_and_threshold_name_is_translated():
+    import device_settings
+    from gui.i18n import STRINGS
+    for key in (device_settings.REASON_LANGUAGE, device_settings.REASON_RANGE,
+                device_settings.REASON_ORDER):
+        assert key in STRINGS
+    for name in device_settings.THRESHOLD_RANGES:
+        assert f"settings.threshold.{name}" in STRINGS

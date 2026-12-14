@@ -39,7 +39,11 @@ except ImportError:
 
 from dotenv import load_dotenv
 
+import ports
+import device_settings
+
 import status_payload
+from ports import DISCOVERY_PORT
 import daemon as daemon_core
 from jsonl_watcher import JsonlWatcher
 from accounts import load_accounts
@@ -64,7 +68,7 @@ def _clear():
 def _header(subtitle, port):
     info = (
         f"[dim]Server:[/dim] http://{LOCAL_IP}:{port}/api/status"
-        f"   [dim]UDP discovery:[/dim] port 52944"
+        f"   [dim]UDP discovery:[/dim] port {DISCOVERY_PORT}"
     )
     console.print(Panel(Align.center(info), title=f"[bold]ClawdIO - {subtitle}[/bold]",
                          border_style="blue", box=box.ROUNDED))
@@ -117,7 +121,7 @@ def run_automatic_mode(port):
     console.print("[green]Running on real usage: local activity (JSONL) + Anthropic API polling.[/green]")
     console.print("[dim]Ctrl+C to go back to the menu.[/dim]\n")
 
-    poll_interval = int(os.environ.get("CLAWDIO_POLL_INTERVAL", "300"))
+    poll_interval = int(os.environ.get("CLAWDIO_POLL_INTERVAL", device_settings.DEFAULT_POLL_INTERVAL))
     accounts = load_accounts()  # CLAWDIO_ACCOUNTS="Label=dir;Label2=dir2" (max 2)
     watcher = JsonlWatcher(accounts[0].projects_dir)
     watcher.start()
@@ -291,9 +295,36 @@ def main_menu(port):
         else:
             return
 
+_REASON_TEXT = {
+    device_settings.REASON_LANGUAGE: "Unknown Device language {language!r}.",
+    device_settings.REASON_RANGE: "The {name} Threshold must be between {lo} and {hi}.",
+    device_settings.REASON_ORDER: "The {a} Threshold must be lower than the {b} Threshold.",
+}
+
+
+def device_settings_lines(settings):
+    """The Device settings as text, with the verdict of the shared validate()."""
+    def shown(v):
+        return "unset (the Device's own default)" if v is None else str(v)
+    lines = [f"Language:  {shown(settings.language)}"]
+    lines += [f"Threshold {name}: {shown(getattr(settings, name))}"
+              for name in device_settings.THRESHOLD_RANGES]
+    verdict = device_settings.validate(settings)
+    if verdict.ok:
+        lines.append("Valid.")
+    else:
+        lines += [f"Invalid: {_REASON_TEXT[r.key].format(**r.params)}" for r in verdict.reasons]
+    return lines
+
+
 def main():
+    if "--settings" in sys.argv[1:]:
+        # The CLI daemon always runs on the defaults; the GUI's saved choices live in its own store.
+        for line in device_settings_lines(device_settings.defaults()):
+            print(line)
+        return
     load_dotenv()
-    port = int(os.environ.get("CLAWDIO_PORT", "52943"))
+    port = ports.configured_port()
 
     global LOCAL_IP
     LOCAL_IP = _local_ip()

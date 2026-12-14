@@ -4,6 +4,8 @@ import logging
 from dotenv import load_dotenv
 import os
 
+import device_settings
+
 from credentials import get_claude_token
 from collector import ConnectionWait
 from usage_sources import UsageSourceSelector
@@ -11,6 +13,7 @@ from polling import PollPolicy
 import server
 import status_payload
 import discovery
+import ports
 from jsonl_watcher import JsonlWatcher
 from usage_estimator import UsageEstimator
 from accounts import Account, MAX_ACCOUNTS, display_labels, load_accounts
@@ -26,7 +29,7 @@ def bootstrap(port):
     """Starts the HTTP status server + UDP discovery responder. Safe to call once per process."""
     server_thread = threading.Thread(target=server.start_server, args=(port,), daemon=True)
     server_thread.start()
-    discovery.start_discovery_server(http_port=port, discovery_port=52944)
+    discovery.start_discovery_server(http_port=port, discovery_port=ports.DISCOVERY_PORT)
 
 class AccountPoller:
     """Everything the daemon tracks for ONE Claude account: its token, API
@@ -232,8 +235,8 @@ def main():
     load_dotenv()
 
     # Change default poll interval to 300s (5 min) to prevent 429
-    poll_interval = int(os.environ.get("CLAWDIO_POLL_INTERVAL", "300"))
-    port = int(os.environ.get("CLAWDIO_PORT", "52943"))
+    poll_interval = int(os.environ.get("CLAWDIO_POLL_INTERVAL", device_settings.DEFAULT_POLL_INTERVAL))
+    port = ports.configured_port()
 
     logging.info("=== ClawdIO Daemon ===")
     logging.info(f"API Polling interval: {poll_interval}s")
