@@ -32,6 +32,8 @@ class ClaudeCollector:
             "Authorization": f"Bearer {self.token}"
         }
 
+        self.last_failure_class = None  # "schema_changed" when the headers were unusable
+
     def __repr__(self):
         return "ClaudeCollector(token=<redacted>)"
 
@@ -40,6 +42,7 @@ class ClaudeCollector:
         Calls Anthropic API and extracts rate limit headers.
         Returns (data_dict, retry_after_seconds)
         """
+        self.last_failure_class = None
         try:
             resp = requests.post(API_URL, json=PAYLOAD, headers=self.headers, timeout=20)
             
@@ -65,42 +68,43 @@ class ClaudeCollector:
             now = time.time()
             
             def parse_util(val_str):
+                """Percent, or None when missing/unparseable: never a fabricated 0."""
                 if not val_str:
-                    return 0
+                    return None
                 try:
-                    f = float(val_str)
-                    return int(round(clamp(f, 0.0, 1.0) * 100))
+                    return int(round(clamp(float(val_str), 0.0, 1.0) * 100))
                 except ValueError:
-                    return 0
-                    
+                    return None
+
             def parse_reset(val_str):
+                """Minutes to reset, -1 (no window running) when missing: never a fake 0."""
                 if not val_str:
-                    return 0
+                    return -1
                 try:
-                    f = float(val_str)
-                    mins = (f - now) / 60.0
-                    return int(round(max(0, mins)))
+                    return int(round(max(0, (float(val_str) - now) / 60.0)))
                 except ValueError:
-                    return 0
-            
+                    return -1
+
             s_util_str = resp.headers.get("anthropic-ratelimit-unified-5h-utilization")
             w_util_str = resp.headers.get("anthropic-ratelimit-unified-7d-utilization")
             
             logging.info(f"DEBUG Headers: 5h={s_util_str}, 7d={w_util_str}")
             
-            if not s_util_str or not w_util_str:
-                logging.warning("Missing rate-limit headers in response.")
+            s_pct, w_pct = parse_util(s_util_str), parse_util(w_util_str)
+            if s_pct is None or w_pct is None:
+                logging.warning("Missing or unreadable rate-limit headers in response.")
                 if is_429:
                     payload = {"error": "rate_limit", "wait": wait_sec}
                     if wait_sec > 60:
                         payload["s"] = 100
                         payload["sr"] = int((wait_sec + 59) // 60)
                     return payload, wait_sec
+                self.last_failure_class = "schema_changed"
                 return None, 60
                 
             data = {
-                "s": parse_util(s_util_str),
-                "w": parse_util(w_util_str),
+                "s": s_pct,
+                "w": w_pct,
                 "sr": parse_reset(resp.headers.get("anthropic-ratelimit-unified-5h-reset")),
                 "wr": parse_reset(resp.headers.get("anthropic-ratelimit-unified-7d-reset")),
             }

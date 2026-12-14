@@ -359,14 +359,13 @@ def test_repeated_soft_failures_fall_back_and_a_success_resets_the_count():
     assert sel.make("t").fetch_usage()[0] == {"s": 5, "w": 6, "sr": 7, "wr": 8}
 
 
-def test_message_mode_skipped_probe_is_flagged_and_not_a_health_failure():
+def test_message_mode_skipped_probe_is_not_a_health_failure():
     sel = selector("message")
     sel.message_gate = lambda: False
-    assert sel.make("t").fetch_usage()[0] is None
-    assert sel.probe_skipped is True and sel.health.state is None
+    assert sel.fetch("t").kind == "skipped" and sel.health.state is None
+    assert Msg.calls == 0
     sel.message_gate = lambda: True
-    sel.make("t").fetch_usage()
-    assert sel.probe_skipped is False
+    assert sel.fetch("t").kind == "ok"
 
 
 # --- fetch outcomes (#72) --------------------------------------------------
@@ -394,3 +393,78 @@ def test_fetch_message_mode_gate_closed_is_skipped_outcome():
     sel = selector("message")
     sel.message_gate = lambda: False
     assert sel.fetch("t").kind == "skipped" and sel.health.state is None
+
+
+# --- no fabricated zeros, no probe that could start a window (#73) ---------
+
+import collector  # noqa: E402
+
+RESET = str(NOW + 3600)
+FULL_HEADERS = {
+    "anthropic-ratelimit-unified-5h-utilization": "0.25",
+    "anthropic-ratelimit-unified-7d-utilization": "0.5",
+    "anthropic-ratelimit-unified-5h-reset": RESET,
+    "anthropic-ratelimit-unified-7d-reset": RESET,
+}
+
+
+def patch_post(monkeypatch, resp, calls=None):
+    def fake_post(url, json=None, headers=None, timeout=None, **kw):
+        if calls is not None:
+            calls.append(url)
+        return resp
+    monkeypatch.setattr(collector.requests, "post", fake_post)
+
+
+def message_selector():
+    return UsageSourceSelector("message", clock=lambda: NOW)
+
+
+def test_probe_is_skipped_without_any_request_when_it_could_start_a_window(monkeypatch):
+    calls = []
+    patch_post(monkeypatch, Resp(200, headers=FULL_HEADERS), calls)
+    sel = message_selector()
+    sel.message_gate = lambda: False
+    out = sel.fetch("t")
+    assert out.kind == "skipped" and calls == []
+    assert sel.health.state is None
+
+
+def test_auto_mode_gated_probe_after_primary_failure_makes_no_request(monkeypatch):
+    calls = []
+    patch_post(monkeypatch, Resp(200, headers=FULL_HEADERS), calls)
+    patch_get(monkeypatch, Resp(404))
+    sel = UsageSourceSelector("auto", clock=lambda: NOW)
+    sel.message_gate = lambda: False
+    out = sel.fetch("t")
+    assert out.kind == "unreachable" and out.failure_class == "not_found"
+    assert calls == []
+
+
+@pytest.mark.parametrize("drop", [
+    "anthropic-ratelimit-unified-5h-utilization",
+    "anthropic-ratelimit-unified-7d-utilization",
+])
+def test_probe_missing_usage_header_is_schema_changed_not_zero(monkeypatch, drop):
+    headers = {k: v for k, v in FULL_HEADERS.items() if k != drop}
+    patch_post(monkeypatch, Resp(200, headers=headers))
+    sel = message_selector()
+    out = sel.fetch("t")
+    assert out.kind == "unreachable" and out.failure_class == "schema_changed"
+    assert out.reading is None
+    assert sel.health.last_failure_class == "schema_changed"
+
+
+def test_probe_unparseable_usage_header_is_schema_changed_not_zero(monkeypatch):
+    headers = dict(FULL_HEADERS)
+    headers["anthropic-ratelimit-unified-5h-utilization"] = "n/a"
+    patch_post(monkeypatch, Resp(200, headers=headers))
+    out = message_selector().fetch("t")
+    assert out.kind == "unreachable" and out.failure_class == "schema_changed"
+
+
+def test_probe_missing_reset_header_is_no_window_not_zero(monkeypatch):
+    headers = {k: v for k, v in FULL_HEADERS.items() if not k.endswith("5h-reset")}
+    patch_post(monkeypatch, Resp(200, headers=headers))
+    out = message_selector().fetch("t")
+    assert out.kind == "ok" and out.reading["sr"] == -1 and out.reading["s"] == 25
