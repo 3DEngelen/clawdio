@@ -1,0 +1,447 @@
+// Characterization of the state machine through its public interface
+// (StateMachine::evaluate / force_state / ...), with the engines it commands
+// replaced by recording stand-ins (tests/host/state_stubs.cpp). It pins today's
+// transitions per Expression state and per Threshold crossing; the expected
+// values are written from the documented behaviour (docs/architecture.md and
+// the rules in state_machine.cpp before the extraction), not computed by code.
+// The one deliberate addition is the Unknown usage rule (ADR 0004).
+#include "state_stubs.h"
+#include "../src/state/state_machine.h"
+#include "../src/config/config.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int g_checks = 0, g_failed = 0;
+#define CHECK(cond, ...) do { g_checks++; if (!(cond)) { g_failed++; printf("FAIL %s:%d ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static const uint32_t T0 = 1000000;   // arbitrary clock origin, state entered here
+
+// Put the machine in `s` (entered at T0) with the given inputs; Usage is a valid reading.
+static void arrange(app_state_t s, activity_t act, int pct, uint32_t in_ms,
+                    wifi_status_t wifi = APP_WIFI_CONNECTED, activity_t hidden = ACTIVITY_IDLE) {
+    HostState::set_random(1);                       // no micro-interaction, no COOL dice
+    HostState::set_hidden_activity(hidden);
+    HostState::set_millis(T0);
+    StateMachine::exit_debug_override();
+    StateMachine::init();
+    g_app_data.tokens.warning_pct = TOKEN_WARNING_PCT;
+    g_app_data.tokens.low_pct = TOKEN_LOW_PCT;
+    g_app_data.tokens.critical_pct = TOKEN_CRITICAL_PCT;
+    g_app_data.tokens.session_pct = (uint8_t)pct;
+    g_app_data.tokens.valid = true;
+    g_app_data.tokens.stale = false;
+    g_app_data.wifi_status = wifi;
+    g_app_data.activity = ACTIVITY_IDLE;
+    g_app_data.weekly_reset = false;
+    g_app_data.first_message_today = false;
+    g_app_data.last_error[0] = '\0';
+    StateMachine::force_state(s);
+    g_app_data.activity = act;
+    HostState::set_millis(T0 + in_ms);
+    HostState::reset_log();
+}
+
+static app_state_t run_once(app_state_t s, activity_t act, int pct, uint32_t in_ms,
+                            wifi_status_t wifi = APP_WIFI_CONNECTED, activity_t hidden = ACTIVITY_IDLE) {
+    arrange(s, act, pct, in_ms, wifi, hidden);
+    StateMachine::evaluate();
+    return StateMachine::get_state();
+}
+
+#define EXPECT_NEXT(from, act, pct, in_ms, expected) do { \
+    app_state_t got_ = run_once(from, act, pct, in_ms); \
+    CHECK(got_ == (expected), "%s act=%d pct=%d t=%lu -> %s, want %s", StateMachine::state_name(from), (int)(act), (int)(pct), \
+          (unsigned long)(in_ms), StateMachine::state_name(got_), StateMachine::state_name(expected)); } while (0)
+
+// States that follow Claude's activity straight away (IDLE, LOW_TOKENS, SAD, ENDING).
+static void follows_activity(app_state_t s, int pct) {
+    EXPECT_NEXT(s, ACTIVITY_THINKING,       pct, 0, STATE_THINKING);
+    EXPECT_NEXT(s, ACTIVITY_READING,        pct, 0, STATE_READING);
+    EXPECT_NEXT(s, ACTIVITY_WRITING,        pct, 0, STATE_WORKING);
+    EXPECT_NEXT(s, ACTIVITY_BUILDING,       pct, 0, STATE_COMPILING);
+    EXPECT_NEXT(s, ACTIVITY_ERROR,          pct, 0, STATE_ERROR);
+    EXPECT_NEXT(s, ACTIVITY_RATE_LIMIT,     pct, 0, STATE_RATE_LIMITED);
+    EXPECT_NEXT(s, ACTIVITY_LOGIN_REQUIRED, pct, 0, STATE_LOGIN_REQUIRED);
+    EXPECT_NEXT(s, ACTIVITY_DONE,           pct, 0, s);   // DONE only matters while working
+}
+
+// The common tail of an activity state: DONE, problems, and IDLE after a hold.
+static void activity_tail(app_state_t s, uint32_t idle_after_ms) {
+    EXPECT_NEXT(s, ACTIVITY_DONE,           10, 0, STATE_ANSWER_FINISHED);
+    EXPECT_NEXT(s, ACTIVITY_ERROR,          10, 0, STATE_ERROR);
+    EXPECT_NEXT(s, ACTIVITY_RATE_LIMIT,     10, 0, STATE_RATE_LIMITED);
+    EXPECT_NEXT(s, ACTIVITY_LOGIN_REQUIRED, 10, 0, STATE_LOGIN_REQUIRED);
+    EXPECT_NEXT(s, ACTIVITY_IDLE, 10, idle_after_ms,     s);
+    EXPECT_NEXT(s, ACTIVITY_IDLE, 10, idle_after_ms + 1, STATE_IDLE);
+}
+
+static void test_boot_and_wifi() {
+    CHECK(run_once(STATE_BOOT, ACTIVITY_IDLE, 0, 0, APP_WIFI_NEEDS_SETUP) == STATE_WIFI_SETUP, "boot needs setup");
+    CHECK(run_once(STATE_BOOT, ACTIVITY_IDLE, 0, 0, APP_WIFI_OFF) == STATE_CONNECTING_WIFI, "boot connects");
+    CHECK(run_once(STATE_BOOT, ACTIVITY_IDLE, 0, 0, APP_WIFI_CONNECTED) == STATE_CONNECTING_WIFI, "boot goes via connecting");
+
+    CHECK(run_once(STATE_WIFI_SETUP, ACTIVITY_IDLE, 0, 0, APP_WIFI_CONNECTING) == STATE_CONNECTING_WIFI, "setup done");
+    CHECK(run_once(STATE_WIFI_SETUP, ACTIVITY_IDLE, 0, 0, APP_WIFI_NEEDS_SETUP) == STATE_WIFI_SETUP, "still in setup");
+
+    CHECK(run_once(STATE_CONNECTING_WIFI, ACTIVITY_IDLE, 0, 0, APP_WIFI_CONNECTED) == STATE_IDLE, "connected");
+    CHECK(run_once(STATE_CONNECTING_WIFI, ACTIVITY_IDLE, 0, WIFI_RETRY_DELAY_MS, APP_WIFI_FAILED) == STATE_CONNECTING_WIFI, "failed, still retrying");
+    CHECK(run_once(STATE_CONNECTING_WIFI, ACTIVITY_IDLE, 0, WIFI_RETRY_DELAY_MS + 1, APP_WIFI_FAILED) == STATE_WIFI_FAILED, "failed after retry delay");
+    CHECK(run_once(STATE_CONNECTING_WIFI, ACTIVITY_IDLE, 0, 0, APP_WIFI_NEEDS_SETUP) == STATE_WIFI_SETUP, "lost credentials");
+
+    CHECK(run_once(STATE_WIFI_FAILED, ACTIVITY_IDLE, 0, 0, APP_WIFI_CONNECTED) == STATE_IDLE, "recovered");
+    CHECK(run_once(STATE_WIFI_FAILED, ACTIVITY_IDLE, 0, 0, APP_WIFI_CONNECTING) == STATE_CONNECTING_WIFI, "retrying");
+    CHECK(run_once(STATE_WIFI_FAILED, ACTIVITY_IDLE, 0, 0, APP_WIFI_FAILED) == STATE_WIFI_FAILED, "still failed");
+}
+
+static void test_idle_and_thresholds() {
+    follows_activity(STATE_IDLE, 10);
+    EXPECT_NEXT(STATE_IDLE, ACTIVITY_IDLE, 10, 0, STATE_IDLE);
+    // Threshold crossings from IDLE (defaults 50 / 80 / 95): a reading AT the threshold crosses it.
+    EXPECT_NEXT(STATE_IDLE, ACTIVITY_IDLE, 49, 0, STATE_IDLE);
+    EXPECT_NEXT(STATE_IDLE, ACTIVITY_IDLE, 50, 0, STATE_LOW_TOKENS);
+    EXPECT_NEXT(STATE_IDLE, ACTIVITY_IDLE, 79, 0, STATE_LOW_TOKENS);
+    EXPECT_NEXT(STATE_IDLE, ACTIVITY_IDLE, 80, 0, STATE_SAD);
+    EXPECT_NEXT(STATE_IDLE, ACTIVITY_IDLE, 94, 0, STATE_SAD);
+    EXPECT_NEXT(STATE_IDLE, ACTIVITY_IDLE, 95, 0, STATE_ENDING);
+    EXPECT_NEXT(STATE_IDLE, ACTIVITY_IDLE, 100, 0, STATE_ENDING);
+    // Activity beats the Threshold.
+    EXPECT_NEXT(STATE_IDLE, ACTIVITY_THINKING, 99, 0, STATE_THINKING);
+
+    // Thresholds are the Daemon's, not the defaults.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 30, 0);
+    g_app_data.tokens.warning_pct = 30; g_app_data.tokens.low_pct = 60; g_app_data.tokens.critical_pct = 90;
+    StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_LOW_TOKENS, "custom warning threshold");
+    g_app_data.tokens.session_pct = 60; HostState::set_millis(T0 + 10); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_SAD, "custom low threshold");
+    g_app_data.tokens.session_pct = 90; HostState::set_millis(T0 + 20); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_ENDING, "custom critical threshold");
+
+    // LOW_TOKENS <-> SAD <-> ENDING <-> OVERLOADED, and the way back down.
+    follows_activity(STATE_LOW_TOKENS, 60);
+    EXPECT_NEXT(STATE_LOW_TOKENS, ACTIVITY_IDLE, 49, 0, STATE_IDLE);
+    EXPECT_NEXT(STATE_LOW_TOKENS, ACTIVITY_IDLE, 50, 0, STATE_LOW_TOKENS);
+    EXPECT_NEXT(STATE_LOW_TOKENS, ACTIVITY_IDLE, 79, 0, STATE_LOW_TOKENS);
+    EXPECT_NEXT(STATE_LOW_TOKENS, ACTIVITY_IDLE, 80, 0, STATE_SAD);
+    follows_activity(STATE_SAD, 85);
+    EXPECT_NEXT(STATE_SAD, ACTIVITY_IDLE, 79, 0, STATE_LOW_TOKENS);
+    EXPECT_NEXT(STATE_SAD, ACTIVITY_IDLE, 80, 0, STATE_SAD);
+    EXPECT_NEXT(STATE_SAD, ACTIVITY_IDLE, 94, 0, STATE_SAD);
+    EXPECT_NEXT(STATE_SAD, ACTIVITY_IDLE, 95, 0, STATE_ENDING);
+    follows_activity(STATE_ENDING, 96);
+    EXPECT_NEXT(STATE_ENDING, ACTIVITY_IDLE, 94, 0, STATE_SAD);
+    EXPECT_NEXT(STATE_ENDING, ACTIVITY_IDLE, 95, 0, STATE_ENDING);
+    EXPECT_NEXT(STATE_ENDING, ACTIVITY_IDLE, 99, 0, STATE_ENDING);
+    EXPECT_NEXT(STATE_ENDING, ACTIVITY_IDLE, 100, 0, STATE_OVERLOADED);
+    // A Threshold beats activity in LOW_TOKENS/SAD/ENDING.
+    EXPECT_NEXT(STATE_LOW_TOKENS, ACTIVITY_THINKING, 85, 0, STATE_SAD);
+    EXPECT_NEXT(STATE_SAD, ACTIVITY_THINKING, 97, 0, STATE_ENDING);
+    EXPECT_NEXT(STATE_ENDING, ACTIVITY_THINKING, 100, 0, STATE_OVERLOADED);
+
+    // OVERLOADED holds until the reading drops under 50: that is a token reset.
+    EXPECT_NEXT(STATE_OVERLOADED, ACTIVITY_THINKING, 100, 60000, STATE_OVERLOADED);
+    EXPECT_NEXT(STATE_OVERLOADED, ACTIVITY_IDLE, 50, 0, STATE_OVERLOADED);
+    EXPECT_NEXT(STATE_OVERLOADED, ACTIVITY_IDLE, 49, 0, STATE_CELEBRATION);
+}
+
+static void test_activity_states() {
+    // THINKING: switches among the other work activities only after 1.5 s.
+    EXPECT_NEXT(STATE_THINKING, ACTIVITY_READING,  10, 1500, STATE_THINKING);
+    EXPECT_NEXT(STATE_THINKING, ACTIVITY_READING,  10, 1501, STATE_READING);
+    EXPECT_NEXT(STATE_THINKING, ACTIVITY_WRITING,  10, 1501, STATE_WORKING);
+    EXPECT_NEXT(STATE_THINKING, ACTIVITY_BUILDING, 10, 1501, STATE_COMPILING);
+    EXPECT_NEXT(STATE_THINKING, ACTIVITY_THINKING, 10, 9000, STATE_THINKING);
+    activity_tail(STATE_THINKING, 3000);
+    // READING
+    EXPECT_NEXT(STATE_READING, ACTIVITY_WRITING,  10, 1500, STATE_READING);
+    EXPECT_NEXT(STATE_READING, ACTIVITY_WRITING,  10, 1501, STATE_WORKING);
+    EXPECT_NEXT(STATE_READING, ACTIVITY_THINKING, 10, 1501, STATE_THINKING);
+    EXPECT_NEXT(STATE_READING, ACTIVITY_BUILDING, 10, 9000, STATE_READING);   // READING never jumps to COMPILING
+    activity_tail(STATE_READING, 2000);
+    // WORKING
+    EXPECT_NEXT(STATE_WORKING, ACTIVITY_BUILDING, 10, 1500, STATE_WORKING);
+    EXPECT_NEXT(STATE_WORKING, ACTIVITY_BUILDING, 10, 1501, STATE_COMPILING);
+    EXPECT_NEXT(STATE_WORKING, ACTIVITY_READING,  10, 1501, STATE_READING);
+    EXPECT_NEXT(STATE_WORKING, ACTIVITY_THINKING, 10, 1501, STATE_THINKING);
+    activity_tail(STATE_WORKING, 2000);
+    // COMPILING
+    EXPECT_NEXT(STATE_COMPILING, ACTIVITY_THINKING, 10, 1500, STATE_COMPILING);
+    EXPECT_NEXT(STATE_COMPILING, ACTIVITY_THINKING, 10, 1501, STATE_THINKING);
+    EXPECT_NEXT(STATE_COMPILING, ACTIVITY_WRITING,  10, 1501, STATE_WORKING);
+    EXPECT_NEXT(STATE_COMPILING, ACTIVITY_READING,  10, 9000, STATE_COMPILING);   // COMPILING never jumps to READING
+    activity_tail(STATE_COMPILING, 3000);
+
+    // ANSWER_FINISHED: back to IDLE after 3 s, but new thinking cuts it short.
+    EXPECT_NEXT(STATE_ANSWER_FINISHED, ACTIVITY_IDLE, 10, 3000, STATE_ANSWER_FINISHED);
+    EXPECT_NEXT(STATE_ANSWER_FINISHED, ACTIVITY_IDLE, 10, 3001, STATE_IDLE);
+    EXPECT_NEXT(STATE_ANSWER_FINISHED, ACTIVITY_THINKING, 10, 0, STATE_THINKING);
+    EXPECT_NEXT(STATE_ANSWER_FINISHED, ACTIVITY_THINKING, 10, 9000, STATE_THINKING);
+    EXPECT_NEXT(STATE_ANSWER_FINISHED, ACTIVITY_READING, 10, 0, STATE_ANSWER_FINISHED);
+}
+
+static void test_problem_states() {
+    const struct { app_state_t s; activity_t own; } rows[] = {
+        { STATE_ERROR, ACTIVITY_ERROR }, { STATE_RATE_LIMITED, ACTIVITY_RATE_LIMIT }, { STATE_LOGIN_REQUIRED, ACTIVITY_LOGIN_REQUIRED } };
+    for (unsigned i = 0; i < 3; i++) {
+        EXPECT_NEXT(rows[i].s, rows[i].own, 10, 60000, rows[i].s);            // problem persists
+        EXPECT_NEXT(rows[i].s, ACTIVITY_IDLE, 10, 5000, rows[i].s);           // held 5 s
+        EXPECT_NEXT(rows[i].s, ACTIVITY_IDLE, 10, 5001, STATE_IDLE);
+        EXPECT_NEXT(rows[i].s, ACTIVITY_THINKING, 10, 5001, STATE_IDLE);      // any other activity ends it too
+    }
+}
+
+static void test_sleep_and_wake() {
+    // SLEEPING wakes on activity of either Account; a WiFi failure wins.
+    EXPECT_NEXT(STATE_SLEEPING, ACTIVITY_IDLE, 10, 0, STATE_SLEEPING);
+    EXPECT_NEXT(STATE_SLEEPING, ACTIVITY_THINKING, 10, 0, STATE_YAWNING);
+    CHECK(run_once(STATE_SLEEPING, ACTIVITY_IDLE, 10, 0, APP_WIFI_CONNECTED, ACTIVITY_THINKING) == STATE_YAWNING, "hidden account wakes it");
+    CHECK(run_once(STATE_SLEEPING, ACTIVITY_THINKING, 10, 0, APP_WIFI_FAILED) == STATE_WIFI_FAILED, "wifi failure wins over activity");
+    // YAWNING lasts YAWN_DURATION_MS, then wakes or falls asleep.
+    EXPECT_NEXT(STATE_YAWNING, ACTIVITY_IDLE, 10, YAWN_DURATION_MS, STATE_YAWNING);
+    EXPECT_NEXT(STATE_YAWNING, ACTIVITY_IDLE, 10, YAWN_DURATION_MS + 1, STATE_SLEEPING);
+    EXPECT_NEXT(STATE_YAWNING, ACTIVITY_THINKING, 10, YAWN_DURATION_MS + 1, STATE_IDLE);
+    CHECK(run_once(STATE_YAWNING, ACTIVITY_IDLE, 10, YAWN_DURATION_MS + 1, APP_WIFI_CONNECTED, ACTIVITY_READING) == STATE_IDLE, "hidden account wakes the yawn");
+
+    // Idle timeout: IDLE yawns after IDLE_TIMEOUT_MS of ticks; hidden activity keeps it awake.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    int ticks = 0;
+    for (; ticks < IDLE_TIMEOUT_MS / LOGIC_TICK_MS + 5 && StateMachine::get_state() == STATE_IDLE; ticks++) {
+        HostState::set_millis(T0 + (uint32_t)ticks * LOGIC_TICK_MS); StateMachine::evaluate();
+    }
+    CHECK(StateMachine::get_state() == STATE_YAWNING && ticks == IDLE_TIMEOUT_MS / LOGIC_TICK_MS, "idle timeout after %d ticks (state %s)", ticks, StateMachine::state_name(StateMachine::get_state()));
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0, APP_WIFI_CONNECTED, ACTIVITY_THINKING);
+    for (ticks = 0; ticks < IDLE_TIMEOUT_MS / LOGIC_TICK_MS * 2; ticks++) {
+        HostState::set_millis(T0 + (uint32_t)ticks * LOGIC_TICK_MS); StateMachine::evaluate();
+    }
+    CHECK(StateMachine::get_state() == STATE_IDLE, "hidden activity keeps the device awake");
+    // The idle clock restarts after leaving IDLE.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    for (ticks = 0; ticks < 400; ticks++) { HostState::set_millis(T0 + ticks * 500u); StateMachine::evaluate(); }
+    g_app_data.activity = ACTIVITY_THINKING; HostState::set_millis(T0 + 400 * 500u); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_THINKING || StateMachine::get_state() == STATE_LOVE, "left idle: %s", StateMachine::state_name(StateMachine::get_state()));  // LOVE if an earlier wake-up is still pending
+    HostState::set_millis(T0 + 400 * 500u + 500u); StateMachine::evaluate();   // a pass outside IDLE clears the idle clock
+    g_app_data.activity = ACTIVITY_IDLE; StateMachine::force_state(STATE_IDLE);
+    for (ticks = 0; ticks < 400; ticks++) { HostState::set_millis(T0 + 300000u + ticks * 500u); StateMachine::evaluate(); }
+    CHECK(StateMachine::get_state() == STATE_IDLE, "idle clock restarted after leaving IDLE");
+
+    // A touch wake: SLEEPING/YAWNING go to IDLE, a pending WiFi failure still wins, awake discards it.
+    arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 0); StateMachine::request_wake(); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE, "touch wake from sleeping");
+    arrange(STATE_YAWNING, ACTIVITY_IDLE, 10, 0); StateMachine::request_wake(); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE, "touch wake from yawning");
+    arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 0, APP_WIFI_FAILED); StateMachine::request_wake(); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_WIFI_FAILED, "wifi failure beats touch wake");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); StateMachine::request_wake(); StateMachine::evaluate();
+    StateMachine::force_state(STATE_SLEEPING); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_SLEEPING, "a wake request made while awake is discarded");
+
+    // Deep sleep text after 10 minutes.
+    arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 600000); StateMachine::evaluate();
+    CHECK(strcmp(HostState::focus_text, "...") != 0, "no deep sleep text at exactly 10 min");
+    arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 600001); StateMachine::evaluate();
+    CHECK(HostState::focus_on && strcmp(HostState::focus_text, "...") == 0, "deep sleep text after 10 min");
+}
+
+static void test_celebration_and_moods() {
+    EXPECT_NEXT(STATE_CELEBRATION, ACTIVITY_THINKING, 10, 5000, STATE_CELEBRATION);
+    EXPECT_NEXT(STATE_CELEBRATION, ACTIVITY_THINKING, 10, 5001, STATE_HAPPY);
+    EXPECT_NEXT(STATE_HAPPY, ACTIVITY_IDLE, 10, 5000, STATE_HAPPY);
+    EXPECT_NEXT(STATE_HAPPY, ACTIVITY_IDLE, 10, 5001, STATE_IDLE);
+    EXPECT_NEXT(STATE_HAPPY, ACTIVITY_THINKING, 10, 0, STATE_THINKING);
+    EXPECT_NEXT(STATE_LOVE, ACTIVITY_THINKING, 10, 3000, STATE_LOVE);
+    EXPECT_NEXT(STATE_LOVE, ACTIVITY_THINKING, 10, 3001, STATE_IDLE);
+    EXPECT_NEXT(STATE_COOL, ACTIVITY_IDLE, 3, 8000, STATE_COOL);
+    EXPECT_NEXT(STATE_COOL, ACTIVITY_IDLE, 3, 8001, STATE_IDLE);
+    EXPECT_NEXT(STATE_COOL, ACTIVITY_DONE, 3, 0, STATE_IDLE);       // any activity ends it
+    EXPECT_NEXT(STATE_COOL, ACTIVITY_THINKING, 3, 0, STATE_IDLE);
+
+    // HAPPY straight after a CELEBRATION earns a guaranteed COOL.
+    arrange(STATE_CELEBRATION, ACTIVITY_IDLE, 10, 0);
+    StateMachine::force_state(STATE_HAPPY);
+    HostState::set_millis(T0 + 5001); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_COOL, "happy after celebration -> cool, got %s", StateMachine::state_name(StateMachine::get_state()));
+
+    // Weekly window reset: CELEBRATION once, flag consumed, not on every payload; it beats activity.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); g_app_data.weekly_reset = true; StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_CELEBRATION && !g_app_data.weekly_reset, "weekly reset celebrates and clears the flag");
+    arrange(STATE_IDLE, ACTIVITY_THINKING, 10, 0); g_app_data.weekly_reset = true; StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_CELEBRATION, "weekly reset beats activity");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); g_app_data.weekly_reset = true; StateMachine::evaluate();
+    StateMachine::force_state(STATE_IDLE); HostState::set_millis(T0 + 100); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE, "no second celebration without a new reset");
+    arrange(STATE_THINKING, ACTIVITY_THINKING, 10, 10); g_app_data.weekly_reset = true; StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_THINKING && g_app_data.weekly_reset, "reset flag is only consumed in IDLE");
+
+    // First message of the day: LOVE once, only with activity.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); g_app_data.first_message_today = true; StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE && g_app_data.first_message_today, "first message waits for activity");
+    g_app_data.activity = ACTIVITY_THINKING; StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_LOVE && !g_app_data.first_message_today, "first message -> LOVE");
+    // Waking up: first activity after YAWNING -> IDLE is LOVE, once.
+    arrange(STATE_SLEEPING, ACTIVITY_IDLE, 10, 0); StateMachine::force_state(STATE_YAWNING);
+    g_app_data.activity = ACTIVITY_THINKING; HostState::set_millis(T0 + YAWN_DURATION_MS + 1); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE, "woke up");
+    HostState::set_millis(T0 + YAWN_DURATION_MS + 2); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_LOVE, "welcome back -> LOVE");
+    StateMachine::force_state(STATE_IDLE); HostState::set_millis(T0 + 20000); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_THINKING, "welcome back fires once");
+}
+
+static void test_random_and_unknown_usage() {
+    // Micro-interactions: after 3 s in IDLE, a 1-in-20 roll picks look left / right / blink.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 3001); HostState::set_random(0); StateMachine::evaluate();
+    CHECK(HostState::anim_play_count == 1 && HostState::anim_last_played == ANIM_LOOK_LEFT, "roll 0 looks left");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 3001); HostState::set_random(1); StateMachine::evaluate();
+    CHECK(HostState::anim_play_count == 0, "no micro-interaction on a miss");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 3000); HostState::set_random(0); StateMachine::evaluate();
+    CHECK(HostState::anim_play_count == 0, "no micro-interaction in the first 3 s");
+
+    // COOL dice: only with tokens abundant (<= 5%), 1 in 1200.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 5, 0); HostState::set_random(0); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_COOL, "abundant tokens can roll COOL");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 6, 0); HostState::set_random(0); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE, "not abundant, no COOL");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 0, 0); HostState::set_random(1); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE, "a miss on the COOL roll");
+
+    // ADR 0004: Unknown usage (never read: not valid, not stale, 0) is not 0%.
+    // It must never be the basis of an expression such as COOL ("tokens abundant").
+    for (uint32_t r = 0; r < 2400; r++) {
+        arrange(STATE_IDLE, ACTIVITY_IDLE, 0, 0);
+        g_app_data.tokens.valid = false; g_app_data.tokens.stale = false;
+        HostState::set_random(r); StateMachine::evaluate();
+        if (StateMachine::get_state() != STATE_IDLE) { CHECK(false, "unknown usage left IDLE for %s (roll %lu)", StateMachine::state_name(StateMachine::get_state()), (unsigned long)r); break; }
+    }
+    // A reading of 0% that the Daemon did send (valid) is a real 0%.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 0, 0); g_app_data.tokens.valid = true; HostState::set_random(0); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_COOL, "a known zero percent still rolls COOL");
+    // So is an old reading that is reused (stale).
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 0, 0); g_app_data.tokens.valid = false; g_app_data.tokens.stale = true; HostState::set_random(0); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_COOL, "a stale zero percent reading is still a reading");
+    // Unknown usage must not celebrate a "token reset", nor keep a Threshold mood alive:
+    // there is no reading, so the Threshold states fall back to IDLE.
+    arrange(STATE_OVERLOADED, ACTIVITY_IDLE, 0, 0); g_app_data.tokens.valid = false; g_app_data.tokens.stale = false; StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE, "unknown usage is not a token reset (got %s)", StateMachine::state_name(StateMachine::get_state()));
+    const app_state_t moods[] = { STATE_LOW_TOKENS, STATE_SAD, STATE_ENDING };
+    for (unsigned i = 0; i < 3; i++) {
+        arrange(moods[i], ACTIVITY_IDLE, 0, 0); g_app_data.tokens.valid = false; g_app_data.tokens.stale = false; StateMachine::evaluate();
+        CHECK(StateMachine::get_state() == STATE_IDLE, "unknown usage ends %s (got %s)", StateMachine::state_name(moods[i]), StateMachine::state_name(StateMachine::get_state()));
+        arrange(moods[i], ACTIVITY_THINKING, 0, 0); g_app_data.tokens.valid = false; g_app_data.tokens.stale = false; StateMachine::evaluate();
+        CHECK(StateMachine::get_state() == STATE_THINKING, "activity still wins with unknown usage (%s)", StateMachine::state_name(moods[i]));
+    }
+}
+
+static void test_account_swap() {
+    for (int i = 0; i < 3; i++) {
+        const app_state_t s = i == 0 ? STATE_LOGIN_REQUIRED : (i == 1 ? STATE_RATE_LIMITED : STATE_ERROR);
+        arrange(s, ACTIVITY_IDLE, 10, 0); StateMachine::on_account_swap(); StateMachine::evaluate();
+        CHECK(StateMachine::get_state() == STATE_IDLE, "swap clears a per-account problem screen at once (%s)", StateMachine::state_name(s));
+        arrange(s, ACTIVITY_IDLE, 10, 0); StateMachine::evaluate();
+        CHECK(StateMachine::get_state() == s, "problem screen holds without a swap (%s)", StateMachine::state_name(s));
+    }
+    arrange(STATE_ERROR, ACTIVITY_ERROR, 10, 0); StateMachine::on_account_swap(); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_ERROR, "swap onto another erroring account stays");
+    arrange(STATE_THINKING, ACTIVITY_THINKING, 10, 0); StateMachine::on_account_swap(); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_THINKING, "swap does not disturb other states");
+    // The swap request is consumed by one pass.
+    arrange(STATE_ERROR, ACTIVITY_ERROR, 10, 0); StateMachine::on_account_swap(); StateMachine::evaluate();
+    g_app_data.activity = ACTIVITY_IDLE; HostState::set_millis(T0 + 1); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE, "problem state forced to re-evaluate stays re-evaluated");
+}
+
+static void test_debug_override() {
+    arrange(STATE_SAD, ACTIVITY_THINKING, 85, 5000);
+    StateMachine::enter_debug_state(STATE_SAD);
+    CHECK(StateMachine::is_debug_override() && HostState::focus_on && HostState::focus_text[0] == '\0' && HostState::gauge_mode == 0, "debug shows just the mascot");
+    CHECK(!StateMachine::evaluate() && StateMachine::get_state() == STATE_SAD, "debug freezes evaluate");
+    StateMachine::enter_debug_state(STATE_COOL);
+    CHECK(StateMachine::get_state() == STATE_COOL, "debug forces any state");
+    StateMachine::exit_debug_override();
+    CHECK(!StateMachine::is_debug_override() && !HostState::focus_on && HostState::gauge_mode == 6, "leaving debug re-applies the state's chrome");
+}
+
+static void test_enter_actions() {
+    // Entering a state: engine commands.
+    arrange(STATE_IDLE, ACTIVITY_THINKING, 10, 0); StateMachine::evaluate();
+    CHECK(HostState::anim_last_base == ANIM_THINKING && HostState::anim_last_played == ANIM_SURPRISED, "IDLE -> THINKING startles");
+    CHECK(HostState::messenger_last_state == STATE_THINKING, "messenger told");
+    arrange(STATE_ERROR, ACTIVITY_IDLE, 10, 5001); StateMachine::evaluate();
+    CHECK(StateMachine::get_state() == STATE_IDLE && HostState::anim_last_played == ANIM_HAPPY, "ERROR -> IDLE is relieved");
+    arrange(STATE_SLEEPING, ACTIVITY_THINKING, 10, 0); StateMachine::evaluate();
+    CHECK(HostState::anim_last_played == ANIM_YAWNING && HostState::anim_last_queued == ANIM_SURPRISED, "waking yawns then startles");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); StateMachine::force_state(STATE_YAWNING);
+    CHECK(HostState::anim_last_played == ANIM_YAWNING, "falling asleep yawns");
+    arrange(STATE_IDLE, ACTIVITY_DONE, 10, 0); StateMachine::force_state(STATE_ANSWER_FINISHED);
+    CHECK(HostState::anim_last_played == ANIM_SURPRISED, "state with an enter animation plays it");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); StateMachine::force_state(STATE_READING);
+    CHECK(HostState::anim_last_played == ANIM_READING, "plain state plays its primary animation");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); StateMachine::force_state(STATE_SLEEPING);
+    CHECK(HostState::brightness == BL_BRIGHTNESS_DIM, "sleeping dims the backlight");
+    StateMachine::force_state(STATE_IDLE);
+    CHECK(HostState::brightness == BL_BRIGHTNESS_FULL, "awake is full brightness");
+
+    // Escalation: one interjection during a long THINKING / COMPILING stay.
+    arrange(STATE_THINKING, ACTIVITY_THINKING, 10, STATE_ESCALATION_MS); StateMachine::evaluate();
+    CHECK(HostState::anim_play_count == 0, "no escalation at exactly the limit");
+    HostState::set_millis(T0 + STATE_ESCALATION_MS + 1); StateMachine::evaluate(); StateMachine::evaluate();
+    CHECK(HostState::anim_play_count == 1 && HostState::anim_last_played == ANIM_CURIOUS, "thinking escalates once with CURIOUS");
+    arrange(STATE_COMPILING, ACTIVITY_BUILDING, 10, STATE_ESCALATION_MS + 1); StateMachine::evaluate(); StateMachine::evaluate();
+    CHECK(HostState::anim_play_count == 1 && HostState::anim_last_played == ANIM_LOOK_LEFT, "compiling escalates once with LOOK_LEFT");
+    arrange(STATE_WORKING, ACTIVITY_WRITING, 10, STATE_ESCALATION_MS + 1); StateMachine::evaluate();
+    CHECK(HostState::anim_play_count == 0, "working does not escalate");
+
+    // Repeated problems without a clean resolution make the mascot angry.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::force_state(STATE_ERROR);        CHECK(HostState::anim_last_base == ANIM_ERROR, "1st error is calm");
+    StateMachine::force_state(STATE_RATE_LIMITED); CHECK(HostState::anim_last_base == ANIM_OVERLOADED, "2nd problem is calm");
+    StateMachine::force_state(STATE_LOGIN_REQUIRED);
+    CHECK(HostState::anim_last_base == ANIM_ANGRY && HostState::anim_last_played == ANIM_ANGRY, "3rd in a row is angry");
+    StateMachine::force_state(STATE_IDLE);
+    StateMachine::force_state(STATE_ERROR);        CHECK(HostState::anim_last_base == ANIM_ERROR, "a clean IDLE resets the count");
+}
+
+static void test_chrome() {
+    const struct { app_state_t s; bool focus; const char *text; int gauge; bool usage_visible; } rows[] = {
+        { STATE_BOOT, true, "text", 1, true }, { STATE_WIFI_SETUP, true, "text", 1, true },
+        { STATE_CONNECTING_WIFI, true, "text", 1, true }, { STATE_WIFI_FAILED, true, "text", 0, true },
+        { STATE_RATE_LIMITED, true, "text", 0, true }, { STATE_LOGIN_REQUIRED, true, "text", 0, true },
+        { STATE_SLEEPING, true, "Zzz...", 5, true }, { STATE_YAWNING, true, "", 5, true },
+        { STATE_CELEBRATION, true, "", 0, true },
+        { STATE_IDLE, false, "", 7, true }, { STATE_THINKING, false, "", 3, false }, { STATE_READING, false, "", 2, false },
+        { STATE_WORKING, false, "", 0, false }, { STATE_COMPILING, false, "", 1, false },
+        { STATE_ANSWER_FINISHED, false, "", 4, true }, { STATE_COOL, false, "", 6, true },
+        { STATE_LOW_TOKENS, false, "", 0, true }, { STATE_SAD, false, "", 0, true }, { STATE_ENDING, false, "", 0, true },
+        { STATE_OVERLOADED, false, "", 0, true }, { STATE_HAPPY, false, "", 0, true }, { STATE_LOVE, false, "", 0, true },
+    };
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        // Start from a different state so the transition is real, then look at what the shell set.
+        arrange(rows[i].s == STATE_COOL ? STATE_IDLE : STATE_COOL, ACTIVITY_IDLE, 10, 0);
+        StateMachine::force_state(rows[i].s);
+        CHECK(HostState::focus_on == rows[i].focus && strcmp(HostState::focus_text, rows[i].text) == 0 &&
+              HostState::gauge_mode == rows[i].gauge && HostState::usage_visible == rows[i].usage_visible,
+              "chrome of %s: focus=%d '%s' gauge=%d usage=%d", StateMachine::state_name(rows[i].s),
+              HostState::focus_on, HostState::focus_text, HostState::gauge_mode, HostState::usage_visible);
+    }
+    // ERROR shows the Daemon's error text when there is one.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); strcpy(g_app_data.last_error, "E42"); StateMachine::force_state(STATE_ERROR);
+    CHECK(HostState::focus_on && strcmp(HostState::focus_text, "E42") == 0, "error code shown");
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0); StateMachine::force_state(STATE_ERROR);
+    CHECK(HostState::focus_on && strcmp(HostState::focus_text, "text") == 0, "generic API error text without a code");
+}
+
+int main() {
+    test_boot_and_wifi();
+    test_idle_and_thresholds();
+    test_activity_states();
+    test_problem_states();
+    test_sleep_and_wake();
+    test_celebration_and_moods();
+    test_random_and_unknown_usage();
+    test_account_swap();
+    test_debug_override();
+    test_enter_actions();
+    test_chrome();
+    printf("state_machine_test: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

@@ -1,0 +1,27 @@
+#pragma once
+// Test-side controls for the state machine shell stand-ins in state_stubs.cpp.
+#include <stdint.h>
+#include "../../src/state/app_state.h"
+
+namespace HostState {
+    void set_millis(uint32_t ms);
+    void set_random(uint32_t value);            // what every esp_random() returns
+    void set_hidden_activity(activity_t a);
+    void reset_log();
+
+    // What the shell asked the engines to do (read-only for tests).
+    extern int      anim_play_count;
+    extern int      anim_last_played;           // anim_id_t, -1 = none
+    extern int      anim_last_base;             // anim_id_t, -1 = none
+    extern int      anim_last_queued;           // anim_id_t, -1 = none
+    extern int      focus_set_count;
+    extern bool     focus_on;
+    extern char     focus_text[64];
+    extern int      gauge_mode;
+    extern bool     usage_visible;
+    extern int      brightness;
+    extern int      messenger_last_state;       // app_state_t, -1 = none
+    // Every anim_id_t passed to AnimEngine::play, in order.
+    extern int      played[16];
+    extern int      played_n;
+}
