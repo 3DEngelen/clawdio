@@ -43,7 +43,8 @@ from gui import i18n
 from gui import settings as gui_settings
 from gui import paths as gui_paths
 from gui import status as gui_status
-from gui.controller import DaemonController, DISCOVERY_PORT
+from gui.controller import DaemonController
+from ports import DISCOVERY_PORT
 
 # ----------------------------------------------------------------------
 # imgs/ mapping — see task spec: only these keys have a confident filename
@@ -100,10 +101,16 @@ GAUGE_RED = "#e0503c"
 GAUGE_GREY = "#5a5a63"
 
 
+# Colour bands of the dashboard gauge. Deliberately fixed: they do not follow the
+# Device's configurable Thresholds, which only drive the mascot on the Device.
+GAUGE_AMBER_FROM_PCT = 50
+GAUGE_RED_FROM_PCT = 80
+
+
 def gauge_color(value):
-    if value >= device_settings.DEFAULT_LOW_PCT:
+    if value >= GAUGE_RED_FROM_PCT:
         return GAUGE_RED
-    if value >= device_settings.DEFAULT_WARNING_PCT:
+    if value >= GAUGE_AMBER_FROM_PCT:
         return GAUGE_AMBER
     return GAUGE_GREEN
 
@@ -503,7 +510,6 @@ class GalleryPage(QWidget):
         super().__init__(parent)
         self.controller = controller
         self.main_window = main_window
-        self._device_settings = gui_settings.load_device_settings()
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 20, 20, 20)
@@ -760,6 +766,7 @@ class SettingsPage(QWidget):
         super().__init__(parent)
         self.controller = controller
         self._device_settings = gui_settings.load_device_settings()
+        self._threshold_error = []  # Reasons the last change was refused
         self.main_window = main_window
 
         root = QVBoxLayout(self)
@@ -899,41 +906,31 @@ class SettingsPage(QWidget):
         self.token_thresholds_help.setWordWrap(True)
         thresholds_layout.addWidget(self.token_thresholds_help)
 
-        warning_row = QHBoxLayout()
-        self.token_warning_label = QLabel()
-        warning_row.addWidget(self.token_warning_label)
-        self.token_warning_spin = QSpinBox()
-        self.token_warning_spin.setRange(1, 98)
-        self.token_warning_spin.setValue(self._device_settings.warning)
-        self.token_warning_spin.valueChanged.connect(
-            lambda v: self._on_threshold_changed("warning", v))
-        warning_row.addWidget(self.token_warning_spin)
-        warning_row.addStretch(1)
-        thresholds_layout.addLayout(warning_row)
+        for name in device_settings.THRESHOLD_RANGES:
+            row = QHBoxLayout()
+            label = QLabel()
+            setattr(self, f"token_{name}_label", label)
+            row.addWidget(label)
+            spin = QSpinBox()
+            spin.setRange(*device_settings.THRESHOLD_RANGES[name])
+            spin.setValue(getattr(self._device_settings, name) or spin.minimum())
+            spin.valueChanged.connect(lambda v, n=name: self._on_threshold_changed(n, v))
+            setattr(self, f"token_{name}_spin", spin)
+            row.addWidget(spin)
+            spin.setEnabled(getattr(self._device_settings, name) is not None)
+            unset = QCheckBox()
+            unset.setChecked(getattr(self._device_settings, name) is None)
+            unset.toggled.connect(lambda on, n=name: self._on_threshold_unset_toggled(n, on))
+            setattr(self, f"token_{name}_unset", unset)
+            row.addWidget(unset)
+            row.addStretch(1)
+            thresholds_layout.addLayout(row)
 
-        low_row = QHBoxLayout()
-        self.token_low_label = QLabel()
-        low_row.addWidget(self.token_low_label)
-        self.token_low_spin = QSpinBox()
-        self.token_low_spin.setRange(2, 99)
-        self.token_low_spin.setValue(self._device_settings.low)
-        self.token_low_spin.valueChanged.connect(
-            lambda v: self._on_threshold_changed("low", v))
-        low_row.addWidget(self.token_low_spin)
-        low_row.addStretch(1)
-        thresholds_layout.addLayout(low_row)
-
-        critical_row = QHBoxLayout()
-        self.token_critical_label = QLabel()
-        critical_row.addWidget(self.token_critical_label)
-        self.token_critical_spin = QSpinBox()
-        self.token_critical_spin.setRange(3, 100)
-        self.token_critical_spin.setValue(self._device_settings.critical)
-        self.token_critical_spin.valueChanged.connect(
-            lambda v: self._on_threshold_changed("critical", v))
-        critical_row.addWidget(self.token_critical_spin)
-        critical_row.addStretch(1)
-        thresholds_layout.addLayout(critical_row)
+        self.token_error_label = QLabel()
+        self.token_error_label.setWordWrap(True)
+        self.token_error_label.setStyleSheet(f"color: {GAUGE_RED};")
+        self.token_error_label.setVisible(False)
+        thresholds_layout.addWidget(self.token_error_label)
 
         self.token_reset_button = QPushButton()
         self.token_reset_button.clicked.connect(self._on_thresholds_reset)
@@ -987,6 +984,9 @@ class SettingsPage(QWidget):
         self.token_low_label.setText(i18n.tr("settings.token_low_label"))
         self.token_critical_label.setText(i18n.tr("settings.token_critical_label"))
         self.token_reset_button.setText(i18n.tr("settings.token_reset"))
+        for name in device_settings.THRESHOLD_RANGES:
+            getattr(self, f"token_{name}_unset").setText(i18n.tr("settings.token_unset"))
+        self._render_threshold_error()
         self.autostart_check.setText(i18n.tr("settings.autostart_label"))
         self.tray_check.setText(i18n.tr("settings.tray_label"))
         self.about_title.setText(i18n.tr("settings.about_title"))
@@ -1053,21 +1053,49 @@ class SettingsPage(QWidget):
     def _on_threshold_changed(self, name, value):
         self._show_device_settings(self._device_settings.with_threshold(name, value))
 
+    def _on_threshold_unset_toggled(self, name, unset):
+        spin = getattr(self, f"token_{name}_spin")
+        self._show_device_settings(
+            self._device_settings.with_threshold(name, None if unset else spin.value()))
+
     def _on_thresholds_reset(self):
         self._show_device_settings(self._device_settings.reset_thresholds())
 
     def _show_device_settings(self, settings):
         try:
             gui_settings.save_device_settings(settings)
-        except device_settings.InvalidSettings:
-            return  # never stored; the spin boxes keep their last valid values
+        except device_settings.InvalidSettings as e:
+            # Never stored; the controls keep their last valid values.
+            self._threshold_error = e.reasons
+            self._render_threshold_error()
+            return
+        self._threshold_error = []
+        self._render_threshold_error()
         self._device_settings = settings
-        for name in ("warning", "low", "critical"):
+        for name in device_settings.THRESHOLD_RANGES:
+            value = getattr(settings, name)
             spin = getattr(self, f"token_{name}_spin")
+            unset = getattr(self, f"token_{name}_unset")
             spin.blockSignals(True)
-            spin.setValue(getattr(settings, name))
+            unset.blockSignals(True)
+            if value is not None:
+                spin.setValue(value)
+            spin.setEnabled(value is not None)
+            unset.setChecked(value is None)
             spin.blockSignals(False)
+            unset.blockSignals(False)
         self.controller.set_device_settings(settings)
+
+    def _render_threshold_error(self):
+        reasons = getattr(self, "_threshold_error", [])
+        self.token_error_label.setText(" ".join(self._reason_text(r) for r in reasons))
+        self.token_error_label.setVisible(bool(reasons))
+
+    @staticmethod
+    def _reason_text(reason):
+        params = {k: (i18n.tr(f"settings.threshold.{v}") if k in ("name", "a", "b") else v)
+                  for k, v in reason.params.items()}
+        return i18n.tr(reason.key, **params)
 
     def _on_autostart_toggled(self, checked):
         ok = gui_settings.set_start_with_windows(checked)

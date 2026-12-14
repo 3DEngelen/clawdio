@@ -41,7 +41,7 @@ from accounts import load_accounts, parse_accounts
 from expressions import EXPRESSIONS, get_expression
 from credentials import get_claude_token
 
-from ports import DEFAULT_PORT, DISCOVERY_PORT  # noqa: F401 (re-exported to the window)
+from ports import DEFAULT_PORT
 
 
 def local_ip():

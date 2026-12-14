@@ -1,4 +1,5 @@
-from cli import source_status_lines
+import device_settings
+from cli import device_settings_lines, source_status_lines
 
 
 def test_nothing_before_first_fetch():
@@ -21,3 +22,12 @@ def test_two_accounts_get_labels():
     lines = source_status_lines({"lbl": "Work", "src": "oauth", "hs": "ok",
                                  "a2": {"lbl": "Home", "src": "msg", "hs": "deg"}})
     assert len(lines) == 2 and "Work" in lines[0] and "Home" in lines[1]
+
+
+def test_cli_prints_device_settings_and_the_shared_verdict():
+    lines = device_settings_lines(device_settings.defaults())
+    assert "Threshold warning: 50" in lines and lines[-1] == "Valid."
+    bad = device_settings_lines(device_settings.DeviceSettings(warning=60, low=50, critical=95))
+    assert bad[-1].startswith("Invalid:") and "warning" in bad[-1]
+    unset = device_settings_lines(device_settings.DeviceSettings(warning=None))
+    assert "Threshold warning: unset (the Device's own default)" in unset

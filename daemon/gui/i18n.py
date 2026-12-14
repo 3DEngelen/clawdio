@@ -241,6 +241,29 @@ STRINGS = {
         "en": "Reset to default",
         "nl": "Standaardwaarden herstellen",
     },
+    "settings.token_unset": {
+        "pt": "Não definido (usa o padrão do dispositivo)",
+        "en": "Unset (use the Device default)",
+        "nl": "Niet ingesteld (standaard van het apparaat)",
+    },
+    "settings.threshold.warning": {"pt": "Aviso", "en": "Warning", "nl": "Waarschuwing"},
+    "settings.threshold.low": {"pt": "Triste", "en": "Sad", "nl": "Verdrietig"},
+    "settings.threshold.critical": {"pt": "Acabando", "en": "Ending", "nl": "Bijna op"},
+    "settings.invalid.language": {
+        "pt": "Idioma do dispositivo desconhecido: {language}.",
+        "en": "Unknown Device language: {language}.",
+        "nl": "Onbekende apparaattaal: {language}.",
+    },
+    "settings.invalid.range": {
+        "pt": "O limite \"{name}\" tem de estar entre {lo} e {hi}. Nada foi guardado.",
+        "en": "The \"{name}\" threshold must be between {lo} and {hi}. Nothing was saved.",
+        "nl": "De drempel \"{name}\" moet tussen {lo} en {hi} liggen. Niets is opgeslagen.",
+    },
+    "settings.invalid.order": {
+        "pt": "O limite \"{a}\" tem de ser inferior ao limite \"{b}\". Nada foi guardado.",
+        "en": "The \"{a}\" threshold must be lower than the \"{b}\" threshold. Nothing was saved.",
+        "nl": "De drempel \"{a}\" moet lager zijn dan de drempel \"{b}\". Niets is opgeslagen.",
+    },
     "settings.autostart_label": {
         "pt": "Iniciar com o Windows",
         "en": "Start with Windows",

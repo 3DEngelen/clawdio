@@ -47,6 +47,7 @@ Install [uv](https://docs.astral.sh/uv/). Inside the `daemon/` folder, `uv run` 
 
 ```
 uv run python cli.py             # Terminal CLI (Rich)
+uv run python cli.py --settings   # print the Device settings and their validity
 uv run python gui/app_gui.py     # ClawdIO GUI (PyQt6)
 ```
 

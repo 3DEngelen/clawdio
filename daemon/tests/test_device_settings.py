@@ -22,7 +22,7 @@ def test_valid_settings_are_accepted():
 def test_out_of_order_thresholds_are_rejected_with_a_reason(w, lo, c):
     r = ds.validate(ds.DeviceSettings(warning=w, low=lo, critical=c))
     assert not r.ok
-    assert r.reasons and all(isinstance(x, str) and x for x in r.reasons)
+    assert r.reasons and all(isinstance(x, ds.Reason) and x.key.startswith("settings.invalid.") for x in r.reasons)
 
 
 @pytest.mark.parametrize("w,lo,c", [(0, 80, 95), (50, 80, 101), (50, 100, 100)])
@@ -133,3 +133,23 @@ def test_set_values_reach_the_payload():
 
 def test_poll_interval_default_is_defined_here():
     assert ds.DEFAULT_POLL_INTERVAL == 300
+
+
+def test_a_threshold_can_be_left_unset_and_set_again():
+    s = ds.defaults().with_threshold("low", None)
+    assert s.low is None and ds.validate(s).ok
+    again = s.with_threshold("low", 70)
+    assert again.low == 70 and ds.validate(again).ok
+
+
+def test_unset_round_trips_through_storage():
+    store = ds.MemoryStore()
+    ds.save(store, ds.defaults().with_threshold("warning", None))
+    assert ds.load(store).warning is None
+
+
+def test_reasons_carry_keys_and_params_not_english():
+    (r,) = ds.validate(ds.DeviceSettings(warning=0, low=80, critical=95)).reasons
+    assert r.key == ds.REASON_RANGE and r.params == {"name": "warning", "lo": 1, "hi": 98}
+    (r,) = ds.validate(ds.DeviceSettings(warning=60, low=50, critical=95)).reasons
+    assert r.key == ds.REASON_ORDER and r.params == {"a": "warning", "b": "low"}

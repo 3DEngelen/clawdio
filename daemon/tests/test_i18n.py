@@ -135,3 +135,13 @@ def test_gui_language_change_does_not_set_the_device_language(fake_settings):
     assert settings.load_device_settings().language is None  # read at startup, as the app does
     settings.set_language("nl")
     assert settings.load_device_settings().language is None
+
+
+def test_every_invalid_settings_reason_and_threshold_name_is_translated():
+    import device_settings
+    from gui.i18n import STRINGS
+    for key in (device_settings.REASON_LANGUAGE, device_settings.REASON_RANGE,
+                device_settings.REASON_ORDER):
+        assert key in STRINGS
+    for name in device_settings.THRESHOLD_RANGES:
+        assert f"settings.threshold.{name}" in STRINGS

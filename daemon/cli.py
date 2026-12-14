@@ -295,7 +295,34 @@ def main_menu(port):
         else:
             return
 
+_REASON_TEXT = {
+    device_settings.REASON_LANGUAGE: "Unknown Device language {language!r}.",
+    device_settings.REASON_RANGE: "The {name} Threshold must be between {lo} and {hi}.",
+    device_settings.REASON_ORDER: "The {a} Threshold must be lower than the {b} Threshold.",
+}
+
+
+def device_settings_lines(settings):
+    """The Device settings as text, with the verdict of the shared validate()."""
+    def shown(v):
+        return "unset (the Device's own default)" if v is None else str(v)
+    lines = [f"Language:  {shown(settings.language)}"]
+    lines += [f"Threshold {name}: {shown(getattr(settings, name))}"
+              for name in device_settings.THRESHOLD_RANGES]
+    verdict = device_settings.validate(settings)
+    if verdict.ok:
+        lines.append("Valid.")
+    else:
+        lines += [f"Invalid: {_REASON_TEXT[r.key].format(**r.params)}" for r in verdict.reasons]
+    return lines
+
+
 def main():
+    if "--settings" in sys.argv[1:]:
+        # The CLI daemon always runs on the defaults; the GUI's saved choices live in its own store.
+        for line in device_settings_lines(device_settings.defaults()):
+            print(line)
+        return
     load_dotenv()
     port = ports.configured_port()
 

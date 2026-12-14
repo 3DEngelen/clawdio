@@ -21,7 +21,6 @@ from ports import DEFAULT_PORT
 ORG_NAME = "Anthrive"
 APP_NAME = "ClawdIO"
 
-DEFAULT_POLL_INTERVAL = device_settings.DEFAULT_POLL_INTERVAL
 DEFAULT_MINIMIZE_TO_TRAY = True
 DEFAULT_START_WITH_WINDOWS = True
 DEFAULT_ACCOUNTS_SPEC = ""  # empty = one account on ~/.claude, as before multi-account
@@ -39,7 +38,7 @@ def set_port(port):
 
 
 def get_poll_interval():
-    return int(_settings().value("poll_interval", DEFAULT_POLL_INTERVAL))
+    return int(_settings().value("poll_interval", device_settings.DEFAULT_POLL_INTERVAL))
 
 
 def set_poll_interval(seconds):

@@ -77,6 +77,7 @@ The system has exactly **20 unique states**, each mapped to a specific animation
 * **Accounts and touch (Core2).** The device shows one account at a time. With two accounts a header strip (label, page dots, a dot for the hidden account) appears; a horizontal swipe of at least 40 px (`TOUCH_SWIPE_MIN_PX`) or a tap on the header strip (`HEADER_STRIP_H`, 40 px) swaps the displayed account. Touch is ignored in focus mode and with one account; a touch while the device is yawning or sleeping wakes it. The C3 has no touch (`HAS_TOUCH` unset) and ignores `a2`. Daemon-side configuration: [daemon/README.md](../daemon/README.md).
 * The ESP32 deserializes the payload and feeds those events into the state machine to evaluate the next behavior.
 * **Port definitions.** The daemon defines the ports once, in `daemon/ports.py` (`DEFAULT_PORT` 52943, `DISCOVERY_PORT` 52944; `CLAWDIO_PORT` overrides the HTTP port). Everything else in `daemon/` imports them. The unavoidable repeats, to update together on a port change: `src/config/secrets.example.h` (`API_ENDPOINT`), `src/api/api_client.cpp` (`DISCOVERY_PORT`), [daemon/README.md](../daemon/README.md), and the mentions in `docs/ports/core2.md`.
+* **Default Thresholds.** The defaults (warning 50, low 80, critical 95) live in `daemon/device_settings.py`, `src/config/config.h` and `tests/fixtures/settings/default_thresholds.json`. Two tests pin them together: `daemon/tests/test_default_thresholds.py` (daemon vs fixture) and `tests/default_thresholds_test.cpp` (config.h vs fixture). Change all three together.
 
 ---
 

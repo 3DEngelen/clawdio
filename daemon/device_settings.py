@@ -10,7 +10,7 @@ Unset (None) means "do not send": the Setup portal's language and the
 firmware's own Threshold defaults then stand (ADR 0002 keeps the wire keys).
 """
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 log = logging.getLogger(__name__)
 
@@ -45,8 +45,11 @@ class DeviceSettings:
     critical: int | None = DEFAULT_CRITICAL_PCT
 
     def with_threshold(self, name, value):
-        """The result of the user setting one Threshold: the others move just
-        enough to keep the order, and everything is clamped into range."""
+        """The result of the user setting one Threshold (None = leave it unset):
+        the others move just enough to keep the order, and everything is
+        clamped into range."""
+        if value is None:
+            return replace(self, **{name: None})
         idx = _ORDER.index(name)
         vals = {n: getattr(self, n) for n in _ORDER}
         lo, hi = THRESHOLD_RANGES[name]
@@ -67,6 +70,21 @@ class DeviceSettings:
 
 
 @dataclass(frozen=True)
+class Reason:
+    """Why settings are invalid: an i18n key plus the values to fill in. The
+    params naming a Threshold hold its name ("warning"/"low"/"critical"); each
+    front-end words it (GUI: gui/i18n.py, CLI: English)."""
+    key: str
+    params: dict = field(default_factory=dict)
+
+
+# i18n keys of the Reasons validate() can give (gui/i18n.py has each).
+REASON_LANGUAGE = "settings.invalid.language"  # params: language
+REASON_RANGE = "settings.invalid.range"        # params: name, lo, hi
+REASON_ORDER = "settings.invalid.order"        # params: a, b (a must be below b)
+
+
+@dataclass(frozen=True)
 class Verdict:
     reasons: list
 
@@ -77,7 +95,7 @@ class Verdict:
 
 class InvalidSettings(ValueError):
     def __init__(self, reasons):
-        super().__init__("; ".join(reasons))
+        super().__init__("; ".join(r.key for r in reasons))
         self.reasons = reasons
 
 
@@ -89,17 +107,17 @@ def validate(settings):
     """The verdict on a settings value: ok, or the reasons it is invalid."""
     reasons = []
     if settings.language is not None and settings.language not in SUPPORTED_LANGUAGES:
-        reasons.append(f"Unknown Device language {settings.language!r}.")
+        reasons.append(Reason(REASON_LANGUAGE, {"language": settings.language}))
     for name in _ORDER:
         v = getattr(settings, name)
         lo, hi = THRESHOLD_RANGES[name]
         if v is not None and not (isinstance(v, int) and lo <= v <= hi):
-            reasons.append(f"The {name} Threshold must be between {lo} and {hi}.")
+            reasons.append(Reason(REASON_RANGE, {"name": name, "lo": lo, "hi": hi}))
     if not reasons:
         given = [(n, getattr(settings, n)) for n in _ORDER if getattr(settings, n) is not None]
         for (a, av), (b, bv) in zip(given, given[1:]):
             if av >= bv:
-                reasons.append(f"The {a} Threshold must be lower than the {b} Threshold.")
+                reasons.append(Reason(REASON_ORDER, {"a": a, "b": b}))
     return Verdict(reasons)
 
 
@@ -158,7 +176,7 @@ def load(store):
     verdict = validate(settings)
     if not verdict.ok:
         log.warning("Device settings: invalid stored values (%s); resetting Thresholds to defaults.",
-                    " ".join(verdict.reasons))
+                    " ".join(f"{r.key} {r.params}" for r in verdict.reasons))
         settings = settings.reset_thresholds()
     return settings
 
