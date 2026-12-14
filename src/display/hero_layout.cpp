@@ -10,6 +10,7 @@
 #include "usage_view.h"
 #include "header_strip.h"
 #include "text_wrap.h"
+#include "logo_clawdio.h"   // generated per board into assets/generated/core2/
 #include <stdio.h>
 #include <string.h>
 
@@ -26,7 +27,7 @@ static void _draw_right(int16_t x, int16_t y, const char *s, uint16_t color, uin
     TextRenderer::draw_string(x - (int16_t)TextRenderer::string_width(s, scale), y, s, color, false, scale);
 }
 
-static void _gauge(const hero_frame_t &f) {
+static void _gauge(const layout_frame_t &f) {
     if (f.focus) return;
     const hero_layout_t &h = _geometry(*f.view);
     // The arc shows what is left, coloured by what is used.
@@ -37,7 +38,7 @@ static void _gauge(const hero_frame_t &f) {
     GaugeRenderer::render(spec, f.gauge_fill, f.gauge_level);
 }
 
-static void _percentage(const hero_frame_t &f) {
+static void _percentage(const layout_frame_t &f) {
     if (f.focus) return;
     const hero_layout_t &h = _geometry(*f.view);
     // Clear rect sits inside the ring (HERO_PCT_CLEAR_W), above the mascot's right edge.
@@ -53,7 +54,7 @@ static void _percentage(const hero_frame_t &f) {
     TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.left_y, I18n::tr(S_LEFT), COLOR_TEXT_PRIMARY, true, 2);
 }
 
-static void _timer(const hero_frame_t &f) {
+static void _timer(const layout_frame_t &f) {
     if (f.focus) return;
     const hero_layout_t &h = _geometry(*f.view);
     TextRenderer::clear_region(HERO_TIMER_CLEAR_X, h.timer_clear_y, HERO_TIMER_CLEAR_W, h.timer_clear_h);
@@ -67,7 +68,7 @@ static void _timer(const hero_frame_t &f) {
 }
 
 // Weekly limit: "WEEK NN% left" + reset time + a bar filled with what is left.
-static void _weekly(const hero_frame_t &f) {
+static void _weekly(const layout_frame_t &f) {
     if (f.focus) return;
     const hero_layout_t &h = _geometry(*f.view);
     TextRenderer::clear_region(h.week_clear_x, h.week_clear_y, h.week_clear_w, h.week_clear_h);
@@ -103,7 +104,7 @@ static void _fill_dot(int16_t cx, int16_t cy, int16_t r, uint16_t color) {
 // dot while the other account is working or at a limit. Its own band only;
 // the WiFi icon at the left edge is a separate layer and is not cleared.
 // Reads the snapshot in the view model; no Accounts access.
-static void _header(const hero_frame_t &f) {
+static void _header(const layout_frame_t &f) {
     const header_view_t &hv = f.view->header;
     if (f.focus || !header_strip_active(hv.account_count)) return;
 
@@ -146,7 +147,7 @@ static void _draw_wrapped(int16_t cx, int16_t y, int16_t max_w, const char *text
 // Focus mode keeps the stock larger centred line; otherwise the message sits
 // under the weekly bar (or under the divider with the header strip), at scale 2
 // when it fits and scale 1 when not.
-static void _notification(const hero_frame_t &f) {
+static void _notification(const layout_frame_t &f) {
     if (f.focus) {
         TextRenderer::clear_region(FOCUS_TEXT_CENTER_X - 100, FOCUS_NOTIF_Y, 200, 20);
         if (f.focus_text[0] == '\0') return;
@@ -163,7 +164,44 @@ static void _notification(const hero_frame_t &f) {
     TextRenderer::draw_string(h.msg_x, h.msg_y, msg, COLOR_TEXT_PRIMARY, true, scale);
 }
 
-void HeroLayout::draw(display_layer_t layer, const hero_frame_t &f) {
+float HeroLayout::gauge_fill(uint8_t used_pct) { return usage_remaining_pct(used_pct) / 100.0f; }
+usage_level_t HeroLayout::placeholder_gauge_level() { return USAGE_LOW; }
+bool HeroLayout::weekly_shows_reset() { return true; }
+bool HeroLayout::focus_clears_background() { return true; }   // the strip appears and goes
+
+#if HAS_HEADER_STRIP
+bool HeroLayout::has_header_strip() { return true; }
+int16_t HeroLayout::content_dy(uint8_t account_count) { return header_content_dy(account_count, HEADER_CONTENT_DY); }
+#else
+bool HeroLayout::has_header_strip() { return false; }
+int16_t HeroLayout::content_dy(uint8_t) { return 0; }
+#endif
+
+// Full-screen Clawdio logo (320x240, mascot + wordmark on orange).
+void HeroLayout::draw_boot_logo(uint16_t *stage) {
+    static_assert(CLAWDIO_LOGO_W == SCREEN_WIDTH && CLAWDIO_LOGO_H == SCREEN_HEIGHT,
+                  "boot logo must cover the whole screen");
+    Panel::begin_write();
+    Panel::set_window(0, 0, CLAWDIO_LOGO_W - 1, CLAWDIO_LOGO_H - 1);
+    if (stage) {
+        // Stage flash rows through the DMA sprite buffer, the same path the
+        // mascot takes (colours are known good there; the plain push from flash
+        // showed the orange as purple on the Core2 panel).
+        const uint32_t rows = (SPRITE_WIDTH * SPRITE_HEIGHT) / CLAWDIO_LOGO_W;
+        for (uint32_t y = 0; y < CLAWDIO_LOGO_H; y += rows) {
+            uint32_t n = (CLAWDIO_LOGO_H - y < rows) ? (CLAWDIO_LOGO_H - y) : rows;
+            memcpy(stage, logo_clawdio_data + y * CLAWDIO_LOGO_W,
+                   n * CLAWDIO_LOGO_W * sizeof(uint16_t));
+            Panel::push_pixels_dma(stage, n * CLAWDIO_LOGO_W);
+            Panel::wait_dma();
+        }
+    } else {
+        Panel::push_pixels(logo_clawdio_data, CLAWDIO_LOGO_W * CLAWDIO_LOGO_H);
+    }
+    Panel::end_write();
+}
+
+void HeroLayout::draw(display_layer_t layer, const layout_frame_t &f) {
     switch (layer) {
         case LAYER_GAUGE:        _gauge(f); break;
         case LAYER_PERCENTAGE:   _percentage(f); break;

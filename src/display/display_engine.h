@@ -18,9 +18,7 @@ typedef enum : uint8_t {
     LAYER_WIFI_ICON   = 5,    // WiFi status icon
     LAYER_NOTIFICATION = 6,   // Bottom notification text
     LAYER_WEEKLY_BADGE = 7,   // Secondary 7-day usage readout (always visible)
-#if HAS_HEADER_STRIP
-    LAYER_HEADER      = 8,    // Account strip (Core2 with 2+ accounts only)
-#endif
+    LAYER_HEADER      = 8,    // Account strip (the Core2 layout with 2+ accounts; a no-op elsewhere)
 
     LAYER_COUNT
 } display_layer_t;

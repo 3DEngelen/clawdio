@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 // =============================================================
 // C3 board layout — ESP32-C3 + GC9A01 240x240 round display
 // =============================================================
@@ -54,8 +56,10 @@
 // defines the HERO_* block (see core2/board_layout.h).
 #define HAS_HERO_LAYOUT      0
 
-// Boot screen: 1 = full-screen Clawdio logo (logo_clawdio.h), 0 = small Anthrive logo.
-#define HAS_CLAWDIO_BOOT_LOGO 0
+// Which layout module draws this Board (display/round_layout.h); the compositor reads
+// it as `namespace Layout = BOARD_LAYOUT;` and has no per-Board branch of its own.
+#define BOARD_LAYOUT         RoundLayout
+
 
 // No touch and no second account on the C3: no header strip.
 #define HAS_HEADER_STRIP     0
@@ -99,3 +103,45 @@
 // Clear-rect sizes for the text layers (must stay clear of the mascot)
 #define PCT_CLEAR_H          (SPRITE_Y - USAGE_TEXT_Y)   // 50
 #define TIMER_CLEAR_W        140
+
+// Sizes of the clear rects and text scales the round layout used to hold inline. Tuned here
+// like the positions above; display/round_layout.cpp reads them through round_layout_t.
+#define PCT_CLEAR_HALF_W         60    // percentage/"5H USAGE" clear rect: TEXT_CENTER_X +- 60
+#define PCT_SCALE                4
+#define TIMER_CLEAR_H            10
+#define WEEKLY_CLEAR_HALF_W      45    // "7D 100%" badge clear rect
+#define WEEKLY_CLEAR_H           9
+#define NOTIF_CLEAR_HALF_W       100
+#define NOTIF_CLEAR_H            30
+#define FOCUS_NOTIF_CLEAR_H      20    // focus text is scale 2, one line
+#define FOCUS_NOTIF_SCALE        2
+
+// display/round_layout.cpp reads this one struct instead of the macros above (which stay the
+// place the numbers are tuned), the same way hero_layout.cpp reads hero_layout_t on the Core2.
+struct round_layout_t {
+    int16_t text_cx;                               // centred text column
+    int16_t arc_cx, arc_cy, arc_r_outer, arc_r_inner;
+    float   arc_start_deg, arc_sweep_deg;
+    int16_t usage_y, pct_y, used_y;                // "5H USAGE", number, "Used"
+    int16_t pct_clear_half_w, pct_clear_h;
+    uint8_t pct_scale;
+    int16_t timer_y, timer_clear_w, timer_clear_h;
+    int16_t weekly_x, weekly_y, weekly_clear_half_w, weekly_clear_h;
+    int16_t notif_y, notif_clear_half_w, notif_clear_h;
+    int16_t focus_cx, focus_notif_y, focus_notif_clear_h;
+    uint8_t focus_notif_scale;
+};
+
+static const round_layout_t ROUND_LAYOUT = {
+    TEXT_CENTER_X,
+    GAUGE_SESSION_CENTER_X, GAUGE_SESSION_CENTER_Y, GAUGE_SESSION_RADIUS_OUTER, GAUGE_SESSION_RADIUS_INNER,
+    GAUGE_SESSION_START_DEG, GAUGE_SESSION_SWEEP_DEG,
+    USAGE_TEXT_Y, PCT_TEXT_Y, USED_TEXT_Y,
+    PCT_CLEAR_HALF_W, PCT_CLEAR_H,
+    PCT_SCALE,
+    TIMER_TEXT_Y, TIMER_CLEAR_W, TIMER_CLEAR_H,
+    WEEKLY_BADGE_X, WEEKLY_BADGE_Y, WEEKLY_CLEAR_HALF_W, WEEKLY_CLEAR_H,
+    NOTIF_TEXT_Y, NOTIF_CLEAR_HALF_W, NOTIF_CLEAR_H,
+    FOCUS_TEXT_CENTER_X, FOCUS_NOTIF_Y, FOCUS_NOTIF_CLEAR_H,
+    FOCUS_NOTIF_SCALE,
+};

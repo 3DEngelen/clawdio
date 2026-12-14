@@ -57,6 +57,16 @@ hero_layout_takes_no_lock() {
   fi
 }
 
+# The compositor knows no Board: no preprocessor branch on a Board flag (HAS_*) in
+# display_engine.cpp; what differs per Board lives behind the layout interface
+# (hero_layout.h / round_layout.h, picked by BOARD_LAYOUT in the board_layout.h).
+compositor_has_no_board_branches() {
+    if grep -n '^[[:space:]]*#[[:space:]]*\(if\|ifdef\|ifndef\|elif\).*\(HAS_\|BOARD_\|CLAWDIO_\)' src/display/display_engine.cpp; then
+        echo "display_engine.cpp must not branch on the Board; move it into the layout"
+        return 1
+    fi
+}
+
 # Baseline renders of the display engine per Board: the real engine draws into an
 # in-memory Panel (tests/host/) and each scenario is compared with its golden file in
 # tests/golden/display/<board>/. After a change to how a layout looks ON PURPOSE:
@@ -74,7 +84,7 @@ display_baseline_test() {
   "$CXX" -std=c++17 -Wall -ffp-contract=off -include tests/host/shim/host_prelude.h \
     -I tests/host/shim -I tests/host -I "src/boards/$board" "${extra[@]}" -I src/display -DCLAWDIO_LANG_PT \
     tests/display_baseline_test.cpp tests/host/mem_panel.cpp tests/host/host_stubs.cpp \
-    src/display/display_engine.cpp src/display/hero_layout.cpp src/display/gauge_renderer.cpp src/display/text_renderer.cpp \
+    src/display/display_engine.cpp src/display/hero_layout.cpp src/display/round_layout.cpp src/display/gauge_renderer.cpp src/display/text_renderer.cpp \
     src/display/icons.cpp src/i18n/i18n.cpp src/i18n/lang_en.cpp "${langs[@]}" \
     -o "$OUT/display_baseline_$board" || return 1
   local flag=(); [ -n "${UPDATE_GOLDEN:-}" ] && flag=(--update)
@@ -93,6 +103,7 @@ step usage_view_test host_test usage_view_test src/display
 step health_view_test host_test health_view_test src/display
 step text_wrap_test host_test text_wrap_test src/display
 step hero_layout_takes_no_lock hero_layout_takes_no_lock
+step compositor_has_no_board_branches compositor_has_no_board_branches
 step html_escape_test host_test html_escape_test src/utils
 step i18n_core_test host_test i18n_core_test src/i18n
 step status_payload_test status_payload_test
