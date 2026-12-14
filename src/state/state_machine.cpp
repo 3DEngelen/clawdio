@@ -75,8 +75,15 @@ static bool     _offline = false;       // USB mode and the last valid line is o
 static uint32_t _last_line_ms = 0;      // logic task clock when the last valid line was applied
 static display_view_t _shown;           // the overlaid copy (static: the logic task's stack is small)
 
-// Unknown usage, never a number (ADR 0004): the old reading is not offered, not even as 0%.
+// Unknown usage, never a number (ADR 0004): the old reading is not offered, not even as 0%. The
+// Header strip is cleared too (one Account, no label, no dot): a label and dot of a possibly stale
+// second Account would claim a live link, and the Focus screen shows no strip anyway.
 static void _apply_offline(display_view_t &v) {
+    v.header.account_count = 1;
+    v.header.displayed = 0;
+    v.header.label[0] = '\0';
+    v.header.hidden_dot = HDOT_OFF;
+    v.header.hidden_attention = false;
     v.focus = true;
     strncpy(v.focus_text, I18n::tr(S_HL_NO_DATA), sizeof(v.focus_text) - 1);
     v.focus_text[sizeof(v.focus_text) - 1] = '\0';
@@ -87,6 +94,10 @@ static void _apply_offline(display_view_t &v) {
     v.notification[0] = '\0';
     v.detail[0] = '\0';
 }
+
+// The offline screen shows from boot until the first valid line (the placeholder snapshot has
+// known usage, drawn as 0%) and again whenever the link goes silent (ADR 0004).
+static bool _show_offline() { return _usb_mode && (!_link_seen || _offline); }
 
 static void _update_link(uint32_t now) {
     if (!_usb_mode) return;
@@ -142,7 +153,7 @@ static void _publish() {
 
     const display_view_t *out = &_view;
 #if USB_TRANSPORT
-    if (_offline) { _shown = _view; _apply_offline(_shown); out = &_shown; }
+    if (_show_offline()) { _shown = _view; _apply_offline(_shown); out = &_shown; }
 #endif
     if (display_view_equal(*out, _published)) return;   // field-wise: padding and bytes after a NUL are not a change
     const inbox_lock_t &l = inbox_platform_lock();   // the lock seam of #81: a short critical section around one struct copy

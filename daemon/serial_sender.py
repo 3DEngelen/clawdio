@@ -10,6 +10,17 @@ name wins). It is opened with DTR and RTS held low, because toggling them resets
 the ESP32. A failed write or open closes the port and retries after
 RECONNECT_BACKOFF_S, so unplug/replug recovers in a few seconds.
 
+DTR/RTS, checked against pyserial 3.5: setting `dtr`/`rts` before open() only stores
+`_dtr_state`/`_rts_state`; open() then applies both once (Windows: one SetCommState with
+DTR_CONTROL_DISABLE / RTS_CONTROL_DISABLE; POSIX: one TIOCMBIC). pyserial itself never
+raises the lines and lowers them again. Residual risk, outside pyserial's reach: the OS
+driver may assert DTR/RTS when the handle is first created (before pyserial lowers them),
+and the order the bridge sees the two changes is the driver's. An auto-reset circuit
+resets the chip on (DTR=0, RTS=1), so a driver that lowers DTR first could pulse a reset.
+Only a real Core2 on a real driver can show whether that happens; see docs/ports/core2.md.
+This module's startup/lifecycle helpers live in usb_runner.py; this file imports neither
+usb_settings nor usb_runner, so imports run one way.
+
 The link is one-way. The Device shares the port for its log output, marking every
 log line with LOG_PREFIX; the Daemon ignores those lines.
 """
@@ -29,14 +40,18 @@ CH9102_VID = 0x1A86
 CH9102_PID = 0x55D4
 BAUD_RATE = 115200
 
-# Marks firmware log lines on the shared port. Defined once here; the firmware
-# receiver (#87) uses the same character.
+# Marks firmware log lines on the shared port: the same character as SERIAL_LOG_PREFIX in
+# src/config/serial_protocol.h (tests/test_protocol_constants.py pins the two together).
 LOG_PREFIX = b"#"
 
 HEARTBEAT_S = 5.0
 RECONNECT_BACKOFF_S = 2.0
 LOOP_INTERVAL_S = 1.0
 WRITE_TIMEOUT_S = 2.0
+# Longest a stop waits for the sender thread: a blocked write (WRITE_TIMEOUT_S) plus the loop's
+# wait, plus a margin.
+JOIN_TIMEOUT_S = WRITE_TIMEOUT_S + LOOP_INTERVAL_S + 1.0
+AUTO_DETECT = ""  # port name meaning "find the Core2 by its USB ID"
 
 PortInfo = namedtuple("PortInfo", "device vid pid")
 
@@ -171,59 +186,31 @@ class SerialSender:
             self._port = None
 
 
+class SenderThread:
+    """A SerialSender running on its own thread, with a stop that waits for it to finish
+    (so the port is closed, and free for the next sender, when stop() returns)."""
+
+    def __init__(self, sender):
+        self.sender = sender
+        self._stop_event = threading.Event()
+        self.thread = threading.Thread(target=sender.run, args=(self._stop_event,),
+                                       daemon=True, name="clawdio-usb")
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def stop(self, timeout=JOIN_TIMEOUT_S):
+        """Signals the thread and joins it; True if it ended within `timeout`."""
+        self._stop_event.set()
+        if self.thread.is_alive() and self.thread is not threading.current_thread():
+            self.thread.join(timeout)
+        if self.thread.is_alive():
+            logging.warning("USB serial: sender thread did not stop within %.1fs.", timeout)
+            return False
+        return True
+
+
 def start_serial_sender(port_name=None, payload=None):
-    """Starts the sender on a daemon thread alongside the HTTP server. Returns (sender, stop_event)."""
-    sender = SerialSender(payload, port_name=port_name)
-    stop = threading.Event()
-    threading.Thread(target=sender.run, args=(stop,), daemon=True, name="clawdio-usb").start()
-    return sender, stop
-
-
-AUTO_DETECT = ""
-
-
-def parse_usb_args(argv):
-    """CLI flags: --usb enables the sender (auto-detecting the port); --usb-port NAME
-    enables it on that port, which overrides detection. Returns None when disabled,
-    else the port name (AUTO_DETECT, "", to detect)."""
-    argv = list(argv)
-    name = None
-    if "--usb-port" in argv:
-        i = argv.index("--usb-port")
-        if i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            raise SystemExit("--usb-port needs a port name, e.g. --usb-port COM7")
-        name = argv[i + 1]
-    if name is not None:
-        return name
-    return AUTO_DETECT if "--usb" in argv else None
-
-
-class SenderRunner:
-    """Starts, stops and re-targets the sender as USB settings change (the GUI's
-    counterpart of the CLI's one-shot start). Holds no Qt, so it is testable."""
-
-    def __init__(self, start=start_serial_sender):
-        self._start = start
-        self._stop = None
-        self._target = None  # the settings.sender_port() it is running for
-
-    @property
-    def running(self):
-        return self._stop is not None
-
-    def apply(self, settings):
-        """Makes the running sender match `settings` (a usb_settings.UsbSettings)."""
-        import usb_settings
-        target = usb_settings.sender_port(settings)
-        if target == self._target:
-            return
-        self.stop()
-        if target is not None:
-            _sender, self._stop = self._start(port_name=target or None)
-            self._target = target
-
-    def stop(self):
-        if self._stop is not None:
-            self._stop.set()
-        self._stop = None
-        self._target = None
+    """Starts the sender on a daemon thread alongside the HTTP server. Returns its SenderThread."""
+    return SenderThread(SerialSender(payload, port_name=port_name)).start()

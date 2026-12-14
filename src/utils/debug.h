@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include "../config/config.h"
 #include "../config/serial_protocol.h"
 
 // =============================================================
@@ -12,7 +13,12 @@
 #define DEBUG_ENABLED  1
 
 #if DEBUG_ENABLED
-    #define DBG_INIT(baud)     Serial.begin(baud); while(!Serial) { delay(10); }
+    // Core2: Serial is UART0 (CH9102); its RX buffer must be sized before begin() (serial_protocol.h).
+    #if defined(HAS_USB_SERIAL) && HAS_USB_SERIAL
+        #define DBG_INIT(baud)     Serial.setRxBufferSize(SERIAL_RX_BUFFER); Serial.begin(baud); while(!Serial) { delay(10); }
+    #else
+        #define DBG_INIT(baud)     Serial.begin(baud); while(!Serial) { delay(10); }
+    #endif
     #define DBG(tag, fmt, ...) Serial.printf(SERIAL_LOG_PREFIX_STR "[%8lu][%-6s] " fmt "\n", millis(), tag, ##__VA_ARGS__)
     #define DBG_PLAIN(fmt, ...) Serial.printf(SERIAL_LOG_PREFIX_STR fmt, ##__VA_ARGS__)
 #else

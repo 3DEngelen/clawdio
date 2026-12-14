@@ -101,7 +101,7 @@ Each item has an expected result; paste results into the PR. Capture one serial 
 8. **USB transport** (not yet run on a device; the Daemon side is `--usb` or the GUI's USB transport setting)
    - [ ] No WiFi configured: the setup portal opens, "use USB instead" saves and restarts, and the Device shows data from the Daemon with no WiFi connecting or failed screen.
    - [ ] Unplug and replug the cable with the Daemon running: the Device goes offline, then shows live data again within a few seconds of replug, with no restart of either side.
-   - [ ] Opening the port (starting the Daemon or its USB setting) does not reset the board: no reboot, the screen keeps its state (DTR/RTS stay low).
+   - [ ] Opening the port (starting the Daemon or its USB setting) does not reset the board: no reboot, the screen keeps its state (DTR/RTS stay low; pyserial applies them low once at open, but whether the Windows or Linux driver glitches them first can only be seen on the board).
    - [ ] Two accounts: both are delivered over USB; swipe and header tap swap the displayed account, and `a2` updates.
    - [ ] Stop the Daemon (or unplug): after about 15 s the offline message ("NO DATA") appears on screen; start it again and it recovers on its own.
    - [ ] Switching back to WiFi: hold a finger on the screen during the boot logo; the Device boots in WiFi mode and finds the daemon over UDP/HTTP.

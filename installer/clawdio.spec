@@ -38,6 +38,7 @@
 #     `datas` tuples below are the only lines that need adjusting.
 
 import os
+import sys
 
 # ---------------------------------------------------------------------------
 # Path setup
@@ -57,6 +58,11 @@ IMGS_DIR = os.path.join(REPO_ROOT, "imgs")
 # desired behavior for a release build.
 
 block_cipher = None
+
+# pyserial's Windows-only modules do not exist on other platforms; listing them there breaks the build.
+WINDOWS_ONLY_IMPORTS = (
+    ["serial.tools.list_ports_windows", "serial.serialwin32"] if sys.platform == "win32" else []
+)
 
 a = Analysis(
     [GUI_ENTRY],
@@ -92,18 +98,17 @@ a = Analysis(
         "collector",
         "jsonl_watcher",
         "serial_sender",
+        "usb_runner",
         "usb_settings",
-        # --- pyserial (USB transport): the Windows port enumeration/driver modules are
-        # picked per platform inside the package, so list them explicitly ---
+        # --- pyserial (USB transport): the port enumeration/driver modules are picked per
+        # platform inside the package, so the Windows ones are added below, on Windows only ---
         "serial",
         "serial.tools.list_ports",
-        "serial.tools.list_ports_windows",
-        "serial.serialwin32",
         # --- misc runtime deps used by requirements.txt ---
         "dotenv",
         "requests",
         "rich",  # imported by expressions.py (ASCII art), so the GUI needs it too
-    ],
+    ] + WINDOWS_ONLY_IMPORTS,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

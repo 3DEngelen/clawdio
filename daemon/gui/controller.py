@@ -36,6 +36,7 @@ import device_settings
 import serial_sender
 import server
 import status_payload
+import usb_runner
 import usb_settings
 import daemon as daemon_core
 from jsonl_watcher import JsonlWatcher
@@ -85,7 +86,7 @@ class DaemonController(QObject):
 
         self._auto_stop_event = None
         self._auto_thread = None
-        self._usb = serial_sender.SenderRunner()
+        self._usb = usb_runner.SenderRunner()
 
         self._custom_loop_timer = QTimer(self)
         self._custom_loop_timer.timeout.connect(self._advance_custom_loop)

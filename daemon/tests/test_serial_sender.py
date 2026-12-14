@@ -1,4 +1,5 @@
 import json
+import threading
 
 import serial_sender
 import status_payload
@@ -120,25 +121,68 @@ def test_explicit_port_overrides_detection():
 
 
 def test_real_opener_holds_dtr_rts_low_before_opening(monkeypatch):
+    """pyserial 3.5 (serialwin32/serialposix) reads _dtr_state/_rts_state once, while opening, and
+    writes them to the port; setting dtr/rts before open() only stores them. So the lines must
+    be low in that stored state when open() runs, and never be raised afterwards."""
     events = []
 
     class Ser:
         def __init__(self):
             events.append("new")
-            self._dtr = self._rts = True
+            self._dtr_state = self._rts_state = True  # pyserial's defaults
 
         def __setattr__(self, k, v):
             if k in ("dtr", "rts", "port", "baudrate", "timeout", "write_timeout"):
                 events.append((k, v))
+                if k in ("dtr", "rts"):
+                    object.__setattr__(self, "_" + k + "_state", v)
             object.__setattr__(self, k, v)
 
         def open(self):
-            events.append("open")
+            events.append(("open", self._dtr_state, self._rts_state))
 
     monkeypatch.setattr(serial_sender.serial, "Serial", Ser)
     serial_sender.open_serial_port("COM7")
-    assert events.index(("dtr", False)) < events.index("open")
-    assert events.index(("rts", False)) < events.index("open")
+    assert events[0] == "new"  # constructed without a port: nothing is opened by the constructor
+    assert ("open", False, False) in events  # both lines low in the state open() applies
+    open_at = events.index(("open", False, False))
+    assert events.index(("dtr", False)) < open_at and events.index(("rts", False)) < open_at
+    assert ("dtr", True) not in events and ("rts", True) not in events
+    assert open_at == len(events) - 1  # nothing is touched after open()
+
+
+def test_stopping_the_sender_joins_its_thread_and_closes_the_port():
+    system = FakeSystem([CORE2])
+    handle = serial_sender.SenderThread(make(system)).start()
+    waiter = threading.Event()
+    for _ in range(300):
+        if system.opened:
+            break
+        waiter.wait(0.01)
+    assert system.opened, "the sender never opened the port"
+    assert handle.stop() is True
+    assert not handle.thread.is_alive()
+    assert system.opened[0].closed
+
+
+def test_stop_reports_a_thread_that_does_not_exit_in_time(caplog):
+    release = threading.Event()
+
+    class Stuck:
+        def run(self, stop_event):
+            release.wait(5)
+
+    handle = serial_sender.SenderThread(Stuck()).start()
+    try:
+        assert handle.stop(timeout=0.05) is False
+        assert "did not stop" in caplog.text
+    finally:
+        release.set()
+        handle.thread.join(2)
+
+
+def test_join_timeout_covers_a_blocked_write_and_one_loop_wait():
+    assert serial_sender.JOIN_TIMEOUT_S > serial_sender.WRITE_TIMEOUT_S + serial_sender.LOOP_INTERVAL_S
 
 
 def test_reconnects_after_write_failure_with_backoff():
@@ -203,11 +247,3 @@ def test_log_prefixed_device_lines_are_ignored():
 
 def test_log_prefix_is_a_single_hash():
     assert serial_sender.LOG_PREFIX == b"#"
-
-
-def test_cli_flags():
-    assert serial_sender.parse_usb_args([]) is None
-    assert serial_sender.parse_usb_args(["--usb"]) == serial_sender.AUTO_DETECT
-    assert serial_sender.parse_usb_args(["--usb-port", "COM9"]) == "COM9"
-    assert serial_sender.parse_usb_args(["--usb", "--usb-port", "COM9"]) == "COM9"
-    assert serial_sender.parse_usb_args(["--settings"]) is None

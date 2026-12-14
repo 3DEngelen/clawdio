@@ -41,7 +41,7 @@ from dotenv import load_dotenv
 
 import ports
 import device_settings
-import serial_sender
+import usb_runner
 
 import status_payload
 from ports import DISCOVERY_PORT
@@ -332,13 +332,11 @@ def main():
 
     daemon_core.bootstrap(port)
 
-    usb = serial_sender.parse_usb_args(sys.argv[1:])
-    if usb is not None:
-        serial_sender.start_serial_sender(port_name=usb or None)
+    usb = usb_runner.start_from_args(sys.argv[1:])
 
     console.print(f"[bold green]ClawdIO started[/bold green] - http://{LOCAL_IP}:{port}")
     if usb is not None:
-        console.print(f"[dim]USB serial sender on: {usb or 'auto-detecting the Core2 (CH9102)'}[/dim]")
+        console.print(f"[dim]USB serial sender on: {usb}[/dim]")
     time.sleep(0.6)
 
     main_menu(port)

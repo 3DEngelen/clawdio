@@ -948,7 +948,8 @@ static void test_usb_boot_enters_no_wifi_state() {
 static void test_usb_live_data_from_the_serial_path() {
     arrange_usb();
     tick_at(0);
-    CHECK(!shows_no_data(), "just booted: not offline yet");
+    CHECK(shows_no_data() && !HostState::snapshot().session.known,
+          "before the first line the offline/unknown screen shows, not the 0%% placeholder (ADR 0004)");
     // The serial task posts the parsed payload exactly like the API task does.
     StateMachine::post(event_status(payload(42, 17)));
     tick_at(500);
@@ -990,6 +991,30 @@ static void test_usb_offline_never_draws_unknown_usage_as_zero() {
     tick_at(500 + USB_OFFLINE_MS + 1);
     v = HostState::snapshot();
     CHECK(shows_no_data() && !v.session.known && !v.weekly.known, "offline hides the old reading: Unknown, not 0%%");
+    HostState::set_tr_echo(false);
+}
+
+// The offline screen has no Header strip: a stale second Account's label and dot would claim a
+// live link. Cleared before the first line and after the link goes silent, back with the data.
+static void test_usb_offline_clears_the_header_strip() {
+    arrange_usb();
+    tick_at(0);
+    display_view_t v = HostState::snapshot();
+    CHECK(v.header.account_count == 1 && v.header.label[0] == '\0' && v.header.hidden_dot == HDOT_OFF,
+          "no strip before the first line");
+    StateMachine::post(event_status(payload2(payload(42, 17, ACTIVITY_IDLE), 80, ACTIVITY_THINKING)));
+    tick_at(500);
+    v = HostState::snapshot();
+    CHECK(v.header.account_count == 2 && v.header.label[0] != '\0' && v.header.hidden_attention, "live: the strip shows both Accounts");
+    tick_at(500 + USB_OFFLINE_MS + 1);
+    v = HostState::snapshot();
+    CHECK(shows_no_data(), "offline");
+    CHECK(v.header.account_count == 1 && v.header.label[0] == '\0' && v.header.hidden_dot == HDOT_OFF && !v.header.hidden_attention,
+          "offline: the strip is cleared (count %d, label '%s')", (int)v.header.account_count, v.header.label);
+    StateMachine::post(event_status(payload2(payload(43, 17, ACTIVITY_IDLE), 80, ACTIVITY_THINKING)));
+    tick_at(500 + USB_OFFLINE_MS + 600);
+    v = HostState::snapshot();
+    CHECK(!shows_no_data() && v.header.account_count == 2 && v.header.label[0] != '\0', "data resumed: the strip is back");
     HostState::set_tr_echo(false);
 }
 
@@ -1059,6 +1084,7 @@ int main() {
     test_usb_live_data_from_the_serial_path();
     test_usb_offline_at_and_after_the_threshold();
     test_usb_offline_never_draws_unknown_usage_as_zero();
+    test_usb_offline_clears_the_header_strip();
     test_usb_recovers_when_data_resumes();
     test_usb_offline_does_not_keep_stale_activity();
     test_usb_most_recent_payload_wins();
