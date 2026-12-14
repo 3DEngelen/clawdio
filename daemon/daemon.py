@@ -1,3 +1,4 @@
+import sys
 import time
 import threading
 import logging
@@ -14,6 +15,7 @@ import server
 import status_payload
 import discovery
 import ports
+import usb_runner
 from jsonl_watcher import JsonlWatcher
 from usage_estimator import UsageEstimator
 from accounts import Account, MAX_ACCOUNTS, display_labels, load_accounts
@@ -255,6 +257,7 @@ def main():
     logging.info(f"Serving on port: {port}")
 
     bootstrap(port)
+    usb_runner.start_from_args(sys.argv[1:])
 
     # Start JSONL Watcher for real-time local activity detection
     accounts = load_accounts()

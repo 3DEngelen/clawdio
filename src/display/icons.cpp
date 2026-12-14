@@ -67,6 +67,10 @@ void Icons::draw_wifi(int16_t x, int16_t y, uint8_t status) {
             icon = _wifi_connecting;
             color = COLOR_WIFI_CONN;
             break;
+        case 3:  // Hidden (USB transport: there is no WiFi): paint the icon's box black
+            icon = _wifi_off;
+            color = COLOR_BLACK;
+            break;
         default: // Disconnected
             icon = _wifi_off;
             color = COLOR_WIFI_OFF;

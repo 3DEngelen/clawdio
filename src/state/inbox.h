@@ -5,6 +5,7 @@
 #include "../api/status_payload.h"   // the parsed Status payload is the Status event's data
 #include "app_state.h"                // wifi_status_t
 #include "notification_line.h"        // notif_prio_t, NOTIF_TEXT_LEN
+#include "../config/transport.h"      // transport_t
 
 // =============================================================
 // Inbox - the bounded queue between every other task and the logic task
@@ -32,6 +33,9 @@
 //   EVENT_LINK_FAILURE  the API task could not reach the Daemon or got an unusable answer.
 //                 Coalesces: latest wins. A newer Status payload discards a pending failure (the
 //                 poll that followed it worked); a failure never discards a pending payload.
+//   EVENT_TRANSPORT  the device's transport setting (WiFi / USB), posted once at boot (#89).
+//                 Coalesces: latest wins (a level). Taken before a payload, so the mode is known
+//                 when the first line is applied.
 //   EVENT_NOTIFY  a message for the Notification line from another task ("Searching PC...").
 //                 One slot per priority, latest wins within a priority: a boot narration and a
 //                 link message posted between two logic polls both arrive, none lost to the other.
@@ -45,7 +49,7 @@
 //   payloads arrive; it can be dropped only by more than SWIPE_CAPACITY swipes between
 //   two logic ticks (500 ms), which a finger cannot do.
 //
-// take() order: the Status payload, the link failure, the WiFi status, the notifications
+// take() order: the transport setting, the Status payload, the link failure, the WiFi status, the notifications
 // (highest priority first), swipes oldest first, the wake request, then the debug override.
 // Order between different kinds is not preserved (each kind is independent state).
 //
@@ -68,7 +72,8 @@ typedef enum : uint8_t {
     EVENT_WIFI,
     EVENT_WAKE,
     EVENT_LINK_FAILURE,
-    EVENT_NOTIFY
+    EVENT_NOTIFY,
+    EVENT_TRANSPORT
 } event_kind_t;
 
 typedef enum : uint8_t { SWIPE_LEFT = 0, SWIPE_RIGHT } swipe_dir_t;
@@ -105,6 +110,7 @@ typedef struct {
         wifi_status_t        wifi;
         link_failure_event_t link;
         notify_event_t       notify;
+        transport_t          transport;
     };
 } event_t;
 
@@ -129,6 +135,10 @@ static inline event_t event_debug_auto() {
 static inline event_t event_wifi(wifi_status_t w) {
     event_t e; memset(&e, 0, sizeof(e));
     e.kind = EVENT_WIFI; e.wifi = w; return e;
+}
+static inline event_t event_transport(transport_t t) {
+    event_t e; memset(&e, 0, sizeof(e));
+    e.kind = EVENT_TRANSPORT; e.transport = t; return e;
 }
 static inline event_t event_wake() {
     event_t e; memset(&e, 0, sizeof(e));
@@ -185,6 +195,8 @@ private:
     wifi_status_t _wifi = APP_WIFI_OFF;
     bool          _has_wifi = false;
     bool          _has_wake = false;
+    transport_t   _transport = TRANSPORT_DEFAULT;
+    bool          _has_transport = false;
     link_failure_event_t _link;
     bool          _has_link = false;
     notify_event_t _notify[NOTIF_PRIO_COUNT];

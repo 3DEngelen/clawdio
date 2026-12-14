@@ -264,6 +264,28 @@ STRINGS = {
         "en": "The \"{a}\" threshold must be lower than the \"{b}\" threshold. Nothing was saved.",
         "nl": "De drempel \"{a}\" moet lager zijn dan de drempel \"{b}\". Niets is opgeslagen.",
     },
+    "settings.invalid.usb_port": {
+        "pt": "Nome de porta USB inválido: {port}. Nada foi guardado.",
+        "en": "Invalid USB port name: {port}. Nothing was saved.",
+        "nl": "Ongeldige USB-poortnaam: {port}. Niets is opgeslagen.",
+    },
+    "settings.usb_title": {"pt": "Transporte USB", "en": "USB transport", "nl": "USB-transport"},
+    "settings.usb_help": {
+        "pt": "Envia o estado ao dispositivo por um cabo USB, sem precisar de rede. "
+              "O dispositivo também tem de estar em modo USB.",
+        "en": "Sends status to the device over a USB cable, with no network needed. "
+              "The device must be in USB mode too.",
+        "nl": "Stuurt de status via een USB-kabel naar het apparaat, zonder netwerk. "
+              "Het apparaat moet ook in USB-modus staan.",
+    },
+    "settings.usb_enable": {
+        "pt": "Enviar o estado por USB", "en": "Send status over USB", "nl": "Status via USB sturen",
+    },
+    "settings.usb_port_label": {"pt": "Porta:", "en": "Port:", "nl": "Poort:"},
+    "settings.usb_auto": {
+        "pt": "Detectar automaticamente", "en": "Auto-detect", "nl": "Automatisch detecteren",
+    },
+    "settings.usb_refresh": {"pt": "Atualizar", "en": "Refresh", "nl": "Vernieuwen"},
     "settings.autostart_label": {
         "pt": "Iniciar com o Windows",
         "en": "Start with Windows",

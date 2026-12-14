@@ -106,6 +106,8 @@ transition_result_t transition_evaluate(transition_state_t &st, const transition
     } else switch (st.current) {
 
         case STATE_BOOT:
+            // USB mode (#89): no WiFi states at all; the first valid line ends the boot.
+            if (in.usb_transport) { if (in.link_seen) next = STATE_IDLE; break; }
             next = (in.wifi == APP_WIFI_NEEDS_SETUP) ? STATE_WIFI_SETUP : STATE_CONNECTING_WIFI;
             break;
 
@@ -227,7 +229,7 @@ transition_result_t transition_evaluate(transition_state_t &st, const transition
 
         case STATE_SLEEPING:
             if (activity != ACTIVITY_IDLE || in.hidden_activity != ACTIVITY_IDLE) next = STATE_YAWNING;
-            if (in.wifi == APP_WIFI_FAILED) next = STATE_WIFI_FAILED;
+            if (in.wifi == APP_WIFI_FAILED && !in.usb_transport) next = STATE_WIFI_FAILED;
             // Deep sleep text after 10 minutes.
             if (in_state_ms > 600000) res.deep_sleep_text = true;
             break;

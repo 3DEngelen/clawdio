@@ -39,6 +39,31 @@ uv run python cli.py
 
 The CLI has the same three modes as ClawdIO Desktop (Automatic, Gallery, Custom), navigable from a terminal menu.
 
+### USB serial (no network)
+
+Core2 only. When the Device cannot reach the Daemon over WiFi, the Daemon can push the same Status payload over USB (`serial_sender.py`): one JSON line, `\n`-terminated, on every change plus a 5 s heartbeat. It runs alongside the HTTP server and discovery.
+
+```
+uv run python cli.py --usb                 # auto-detect the Core2 (CH9102, VID 0x1A86 / PID 0x55D4)
+uv run python cli.py --usb-port COM7       # explicit port; overrides detection
+```
+
+The port is opened with DTR/RTS low so the board is not reset, and re-opened with a short backoff after an unplug. Device lines starting with `#` are firmware logs and are ignored.
+
+**In the GUI:** Settings, "USB transport". Tick "Send status over USB" and leave the port on "Auto-detect", or pick/type a port such as `COM7` (Refresh re-lists the ports). The choice is saved and applied at once (the sender starts, restarts or stops); it is the same as the CLI flags: unticked = no flag, ticked = `--usb`, ticked with a port = `--usb-port`. These are Daemon settings only; they are not sent to the Device.
+
+**On the device:** pick "use USB instead" in the WiFi setup portal (the Device restarts into USB mode). WiFi stays the default and keeps working unchanged.
+
+**Requirements and caveats**
+
+* **Windows driver:** the Core2's USB-serial chip is a WCH CH9102; install the WCH driver or no COM port appears.
+* **Endpoint policy:** on a managed laptop, company endpoint/USB policy must allow a CH9102 USB serial device. Check this before relying on USB; if it is blocked, the feature cannot work on that machine.
+* **Auto-detect IDs are unverified:** detection matches VID `0x1A86` / PID `0x55D4`, written from memory and not yet confirmed on a real unit. Confirm in Device Manager (the Core2's port, Details, Hardware Ids) and, if they differ or detection finds nothing, use the explicit port (`--usb-port COM7`, or the GUI port field).
+* **No NTP in USB mode:** the Device does no WiFi, so it does not sync the time.
+* **Getting back to WiFi:** the portal's USB button is only reachable while the setup portal is up (WiFi unconfigured or failed). From USB mode there is no portal: hold a finger on the screen while the boot logo shows to switch back to WiFi.
+* **Boot noise:** only `#`-prefixed output is treated as a log. Unprefixed ESP-IDF/ROM boot messages on the port are dropped (and ignored by the Daemon).
+* **Offline:** the Device shows its offline message after 15 s without a valid line (the Daemon sends a heartbeat every 5 s) and recovers by itself when lines resume.
+
 ---
 
 ## Development setup

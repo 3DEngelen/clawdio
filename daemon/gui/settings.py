@@ -14,6 +14,7 @@ with reality.
 from PyQt6.QtCore import QSettings
 
 import device_settings
+import usb_settings
 from gui import autostart
 from gui.i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 from ports import DEFAULT_PORT
@@ -113,6 +114,16 @@ def load_device_settings():
 def save_device_settings(settings):
     """Stores valid Device settings; raises device_settings.InvalidSettings."""
     device_settings.save(_QtStore(), settings)
+
+
+def load_usb_settings():
+    """The USB sender settings (enabled, port), validated by usb_settings."""
+    return usb_settings.load(_QtStore())
+
+
+def save_usb_settings(settings):
+    """Stores valid USB settings; raises device_settings.InvalidSettings."""
+    usb_settings.save(_QtStore(), settings)
 
 
 def _to_bool(val):

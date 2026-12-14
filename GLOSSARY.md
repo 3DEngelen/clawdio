@@ -31,6 +31,22 @@ The terminal front-end for the **Daemon**, with the same **Modes** as **Clawdio 
 The single document the **Device** fetches from the **Daemon**. It holds every **Account**'s readings and the **Device settings**.
 _Avoid_: wire format, JSON, API response, status
 
+**Transport**:
+How the **Status payload** reaches the **Device**: over WiFi (the default) or over **USB serial** (Core2 only). The user picks it per **Device** in the **Setup portal**.
+_Avoid_: connection mode, link type
+
+**USB serial**:
+The **Transport** where the **Daemon** writes the **Status payload** to the **Device**'s USB port as one line per update, instead of the **Device** fetching it over WiFi. The **Device**'s own log lines share the port.
+_Avoid_: UART, COM, serial mode
+
+**Heartbeat**:
+The **Status payload** line the **Daemon** re-sends every 5 seconds over **USB serial** even when nothing changed, so the **Device** can tell a quiet **Daemon** from a dead link.
+_Avoid_: ping, keep-alive
+
+**Offline state**:
+What the **Device** shows in **USB serial** mode when no valid **Status payload** has arrived yet, or none for 15 seconds (three **Heartbeats**): **Focus mode** with a "no data" message, **Usage** unknown (never 0%) and no **Header strip**. It ends by itself when valid lines resume.
+_Avoid_: disconnected, timeout screen
+
 **Discovery**:
 How the **Device** finds the **Daemon** on the local network without being told its address.
 

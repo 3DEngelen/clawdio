@@ -2,6 +2,10 @@
 #include "../utils/debug.h"
 #include "../i18n/i18n.h"
 #include "../utils/html_escape.h"
+#include "../config/config.h"
+#if defined(HAS_USB_SERIAL) && HAS_USB_SERIAL
+#include "transport_pref.h"
+#endif
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
@@ -252,6 +256,9 @@ namespace WifiProvisioning {
             { "ssid_label", S_P_SSID_LABEL }, { "ssid_placeholder", S_P_SSID_PH },
             { "pass_label", S_P_PASS_LABEL }, { "pass_placeholder", S_P_PASS_PH },
             { "submit", S_P_SUBMIT },
+#if defined(HAS_USB_SERIAL) && HAS_USB_SERIAL
+            { "usb_btn", S_P_USB_BTN },
+#endif
         };
         String js = "        const I18N = {";
         String langs = "        const LANGS = [";
@@ -278,7 +285,17 @@ namespace WifiProvisioning {
         // A saved device language (if still compiled in) wins over the browser's.
         char saved[3] = "";
         if (!get_lang_pref(saved, sizeof(saved)) || !I18n::supported(saved)) saved[0] = '\0';
-        return js + langs + "        const SAVED = \"" + saved + "\";\n";
+        String out = js + langs + "        const SAVED = \"" + saved + "\";\n";
+#if defined(HAS_USB_SERIAL) && HAS_USB_SERIAL
+        // Core2 only: a second way out of WiFi setup, "use USB instead". Added to the page here
+        // (the C3 page and portal have no trace of it); applyLang() below translates it.
+        out += "        document.querySelector('.container').insertAdjacentHTML('beforeend', "
+               "'<form action=\"/transport\" method=\"POST\" style=\"margin-top:14px\">"
+               "<input type=\"hidden\" name=\"v\" value=\"usb\">"
+               "<button type=\"submit\" data-i18n=\"usb_btn\" "
+               "style=\"background:transparent;color:#bbb;border:1px solid #2a2a2a\"></button></form>');\n";
+#endif
+        return out;
     }
 
     static void handleRoot() {
@@ -329,6 +346,34 @@ namespace WifiProvisioning {
         }
     }
 
+#if defined(HAS_USB_SERIAL) && HAS_USB_SERIAL
+    // "Use USB instead": saves the transport and restarts, like saving WiFi credentials does.
+    // The Device then boots without the WiFi task and waits for the Daemon's lines on the cable.
+    static void handleTransport() {
+        if (!_server.hasArg("v")) {
+            _server.send(400, "text/plain", "bad request");
+            return;
+        }
+        TransportPref::save(transport_from_name(_server.arg("v").c_str()));
+
+        char saved[3] = "en";
+        get_lang_pref(saved, sizeof(saved));
+        const char* lang = I18n::normalize(saved);
+        String page =
+            "<html><head><meta name='viewport' content='width=device-width, initial-scale=1.0'>"
+            "<style>body{font-family:sans-serif;text-align:center;padding:40px 24px;background:#000;color:#fff;}"
+            "h2{color:#fff;}</style></head><body><h2>" + String(I18n::tr(lang, S_P_USB_SAVED_TITLE)) +
+            "</h2><p>" + I18n::tr(lang, S_P_USB_SAVED_BODY) + "</p></body></html>";
+        _server.send(200, "text/html", page);
+
+        // Same deferred restart as handleSave(): not from inside the HTTP handler.
+        WiFi.scanDelete();
+        WiFi.mode(WIFI_AP);
+        _restart_pending = true;
+        _restart_at_ms = millis() + 1500;
+    }
+#endif
+
     static void handleNotFound() {
         // Redirect to root for captive portal
         _server.sendHeader("Location", String("http://") + _server.client().localIP().toString(), true);
@@ -360,6 +405,9 @@ namespace WifiProvisioning {
         _server.on("/save", handleSave);
         _server.on("/scan", handleScan);
         _server.on("/lang", handleLang);
+#if defined(HAS_USB_SERIAL) && HAS_USB_SERIAL
+        _server.on("/transport", handleTransport);
+#endif
         _server.onNotFound(handleNotFound); // Catch-all for captive portal
         _server.begin();
 
@@ -383,7 +431,7 @@ namespace WifiProvisioning {
             _server.handleClient();
         }
         if (_restart_pending && (int32_t)(millis() - _restart_at_ms) >= 0) {
-            LOG_WIFI("Restarting to apply new WiFi credentials...");
+            LOG_WIFI("Restarting to apply the new setup...");
             ESP.restart();
         }
     }

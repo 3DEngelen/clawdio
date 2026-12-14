@@ -13,6 +13,7 @@
 #include "../display/header_strip.h"
 #include "../display/contextual_messenger.h"
 #include "../config/config.h"
+#include "link_freshness.h"
 #include "../utils/debug.h"
 
 #include <Arduino.h>
@@ -22,6 +23,13 @@
 // =============================================================
 // State Machine Implementation
 // =============================================================
+
+// The USB transport (ticket #89) exists on the Core2 only; the C3 build compiles none of it.
+#if defined(HAS_USB_SERIAL) && HAS_USB_SERIAL
+#define USB_TRANSPORT 1
+#else
+#define USB_TRANSPORT 0
+#endif
 
 // The rules live in state_transition.cpp (pure, host-tested); this file reads the
 // shared data into the rules' inputs and applies what they return to the engines.
@@ -51,6 +59,53 @@ static uint32_t       _seq = 1;              // bumped on every publish that cha
 static bool        _debug_override = false;
 static volatile bool _swap_requested = false;  // set while applying a swipe event, consumed by evaluate()
 static volatile bool _wake_requested = false;  // set while applying EVENT_WAKE (touch posts it), consumed by evaluate()
+
+// --- USB transport (ticket #89; Core2 only, the C3 compiles none of it) ---
+// The transport is an event (EVENT_TRANSPORT, posted once at boot). In USB mode there is no WiFi
+// task and no polling: the only source is the Daemon's lines on the serial port, each one an
+// EVENT_STATUS like any other payload. The logic task alone tracks when the last one was applied
+// (the serial task never writes here); once USB_OFFLINE_MS pass without one the published
+// snapshot shows the offline message instead of stale data (_apply_offline), and the next valid
+// line brings the data back at once. Offline is an overlay on the published copy only: the
+// working copy and the machine's states are untouched, so recovery needs no special case.
+#if USB_TRANSPORT
+static bool     _usb_mode = false;
+static bool     _link_seen = false;     // a valid line has been applied since boot
+static bool     _offline = false;       // USB mode and the last valid line is older than USB_OFFLINE_MS
+static uint32_t _last_line_ms = 0;      // logic task clock when the last valid line was applied
+static display_view_t _shown;           // the overlaid copy (static: the logic task's stack is small)
+
+// Unknown usage, never a number (ADR 0004): the old reading is not offered, not even as 0%. The
+// Header strip is cleared too (one Account, no label, no dot): a label and dot of a possibly stale
+// second Account would claim a live link, and the Focus screen shows no strip anyway.
+static void _apply_offline(display_view_t &v) {
+    v.header.account_count = 1;
+    v.header.displayed = 0;
+    v.header.label[0] = '\0';
+    v.header.hidden_dot = HDOT_OFF;
+    v.header.hidden_attention = false;
+    v.focus = true;
+    strncpy(v.focus_text, I18n::tr(S_HL_NO_DATA), sizeof(v.focus_text) - 1);
+    v.focus_text[sizeof(v.focus_text) - 1] = '\0';
+    v.session.known = false;
+    v.weekly.known = false;
+    v.stale = false;
+    v.usage_visible = false;
+    v.notification[0] = '\0';
+    v.detail[0] = '\0';
+}
+
+// The offline screen shows from boot until the first valid line (the placeholder snapshot has
+// known usage, drawn as 0%) and again whenever the link goes silent (ADR 0004).
+static bool _show_offline() { return _usb_mode && (!_link_seen || _offline); }
+
+static void _update_link(uint32_t now) {
+    if (!_usb_mode) return;
+    const bool off = !link_is_fresh(link_age_ms(now, _last_line_ms), USB_OFFLINE_MS);
+    if (off && !_offline) Accounts::set_link_ok(false);   // without a Daemon nobody is "working"
+    _offline = off;
+}
+#endif
 
 // --- The display snapshot ---
 
@@ -87,16 +142,23 @@ static void _publish() {
         hv.hidden_attention = Accounts::hidden_needs_attention(D.tokens.critical_pct);
     }
     _view.wifi = _wifi_icon(D.wifi_status);
+#if USB_TRANSPORT
+    if (_usb_mode) _view.wifi = 3;   // hidden: there is no WiFi to show
+#endif
     _activity_pub = D.activity;
     strncpy(_view.notification, _line.text(), sizeof(_view.notification) - 1);
     _view.notification[sizeof(_view.notification) - 1] = '\0';
     strncpy(_view.detail, D.activity_detail, sizeof(_view.detail) - 1);
     _view.detail[sizeof(_view.detail) - 1] = '\0';
 
-    if (display_view_equal(_view, _published)) return;   // field-wise: padding and bytes after a NUL are not a change
+    const display_view_t *out = &_view;
+#if USB_TRANSPORT
+    if (_show_offline()) { _shown = _view; _apply_offline(_shown); out = &_shown; }
+#endif
+    if (display_view_equal(*out, _published)) return;   // field-wise: padding and bytes after a NUL are not a change
     const inbox_lock_t &l = inbox_platform_lock();   // the lock seam of #81: a short critical section around one struct copy
     if (l.lock) l.lock(l.ctx);
-    memcpy(&_published, &_view, sizeof(_view));
+    memcpy(&_published, out, sizeof(_view));
     _seq++;
     if (l.unlock) l.unlock(l.ctx);
 }
@@ -224,6 +286,10 @@ void StateMachine::init() {
     _swap_requested = false;
     _wake_requested = false;
     _activity_pub = ACTIVITY_IDLE;
+#if USB_TRANSPORT
+    _usb_mode = false; _link_seen = false; _offline = false;
+    _last_line_ms = millis();
+#endif
     _publish();
     LOG_STATE("State Machine initialized");
 }
@@ -255,6 +321,15 @@ static bool _evaluate_rules(uint32_t now) {
     in.wake_requested      = _wake_requested;
     _swap_requested = false;
     _wake_requested = false;
+#if USB_TRANSPORT
+    in.usb_transport = _usb_mode;
+    in.link_seen     = _link_seen;
+    if (_offline) {   // stale data decides nothing: no old activity, no Threshold on an old reading
+        in.activity = ACTIVITY_IDLE;
+        in.hidden_activity = ACTIVITY_IDLE;
+        in.usage_known = false;
+    }
+#endif
 
     transition_random_t rng = { _random_bits, nullptr };
     const transition_result_t r = transition_evaluate(_st, in, now, rng);
@@ -273,6 +348,9 @@ static bool _evaluate_rules(uint32_t now) {
 
 // Evaluates the transitions, then publishes: a transition changes what the screen shows.
 static bool _evaluate(uint32_t now) {
+#if USB_TRANSPORT
+    _update_link(now);
+#endif
     const bool changed = _evaluate_rules(now);
     _line.tick(now);
     _publish();
@@ -488,6 +566,11 @@ static void _apply_status(const status_payload_t &sp, uint32_t now) {
 
     D.tokens.fresh = true;
     D.last_api_update_ms = now;
+#if USB_TRANSPORT
+    _link_seen = true;       // a valid line (from either transport): the link is live from this moment
+    _last_line_ms = now;
+    _offline = false;
+#endif
 
     LOG_API("Status: 5h=%d%% (reset %luh %02lum), 7d=%d%%",
             D.tokens.session_pct,
@@ -527,6 +610,13 @@ void StateMachine::apply_pending(uint32_t now_ms) {
                 break;
             case EVENT_WIFI:
                 D.wifi_status = e.wifi;
+                break;
+            case EVENT_TRANSPORT:
+#if USB_TRANSPORT
+                _usb_mode = (e.transport == TRANSPORT_USB);
+                _last_line_ms = now_ms;   // the first line has USB_OFFLINE_MS from now to arrive
+                _offline = false;
+#endif
                 break;
             case EVENT_WAKE:
                 _wake_requested = true;

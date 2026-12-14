@@ -31,6 +31,10 @@
 // The C3 keeps the stock layout: its board_layout.h sets this to 0.
 #define HAS_HERO_LAYOUT      1
 
+// The Daemon can push Status payloads over the USB serial port (api/serial_task.h). The C3 does
+// not define this: its build is unchanged.
+#define HAS_USB_SERIAL       1
+
 // Which layout module draws this Board (display/hero_layout.h); see c3/board_layout.h.
 #define BOARD_LAYOUT         HeroLayout
 

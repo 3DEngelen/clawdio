@@ -33,8 +33,11 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from gui import i18n
 
 import device_settings
+import serial_sender
 import server
 import status_payload
+import usb_runner
+import usb_settings
 import daemon as daemon_core
 from jsonl_watcher import JsonlWatcher
 from accounts import load_accounts, parse_accounts
@@ -83,6 +86,7 @@ class DaemonController(QObject):
 
         self._auto_stop_event = None
         self._auto_thread = None
+        self._usb = usb_runner.SenderRunner()
 
         self._custom_loop_timer = QTimer(self)
         self._custom_loop_timer.timeout.connect(self._advance_custom_loop)
@@ -112,6 +116,7 @@ class DaemonController(QObject):
         """Cleanly stops every background engine. Call this before QApplication.quit()."""
         self.stop_automatic_mode()
         self.stop_custom_loop()
+        self.set_usb_settings(None)
         self._poll_timer.stop()
         self.watcher.stop()
 
@@ -165,6 +170,22 @@ class DaemonController(QObject):
         """Pushes the Device settings into the Status payload; unset ones are
         left out (device_settings.apply)."""
         device_settings.apply(status_payload.default, settings)
+
+    def set_usb_settings(self, settings):
+        """Starts, retargets or stops the USB serial sender to match the USB
+        settings (None = stop). Daemon-side only: nothing goes into the Status payload."""
+        if settings is None:
+            self._usb.stop()
+        else:
+            self._usb.apply(settings)
+
+    @staticmethod
+    def list_usb_ports():
+        """Serial port names for the settings picker (Core2 first). Only lists; opens nothing."""
+        try:
+            return usb_settings.port_choices(serial_sender.list_serial_ports())
+        except Exception:
+            return []
 
     # ------------------------------------------------------------------
     # Automatic mode

@@ -145,3 +145,20 @@ def test_every_invalid_settings_reason_and_threshold_name_is_translated():
         assert key in STRINGS
     for name in device_settings.THRESHOLD_RANGES:
         assert f"settings.threshold.{name}" in STRINGS
+
+
+def test_usb_qt_backend_round_trips_and_leaves_the_device_settings_alone(fake_settings):
+    import usb_settings
+    settings.save_usb_settings(usb_settings.UsbSettings(enabled=True, port="COM7"))
+    assert fake_settings.values["usb_enabled"] is True and fake_settings.values["usb_port"] == "COM7"
+    assert settings.load_usb_settings() == usb_settings.UsbSettings(enabled=True, port="COM7")
+    assert "device_language" not in fake_settings.values
+
+
+def test_the_usb_reason_and_every_usb_setting_label_is_translated():
+    import usb_settings
+    from gui.i18n import STRINGS
+    assert usb_settings.REASON_PORT in STRINGS
+    for key in ("settings.usb_title", "settings.usb_enable", "settings.usb_port_label",
+                "settings.usb_auto", "settings.usb_refresh", "settings.usb_help"):
+        assert key in STRINGS
