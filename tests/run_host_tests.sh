@@ -48,6 +48,35 @@ ascii_only_language_files() {
   fi
 }
 
+# Baseline renders of the display engine per Board: the real engine draws into an
+# in-memory Panel (tests/host/) and each scenario is compared with its golden file in
+# tests/golden/display/<board>/. After a change to how a layout looks ON PURPOSE:
+#   UPDATE_GOLDEN=1 bash tests/run_host_tests.sh
+# then review the changed goldens (add --ppm <dir> to the test binary to view a render).
+display_baseline_test() {
+  local board="$1" extra=() langs=(src/i18n/lang_pt.cpp) rc=0
+  if [ "$board" = core2 ]; then
+    extra=(-I assets/generated/core2 -DCLAWDIO_LANG_NL); langs+=(src/i18n/lang_nl.cpp)
+  else
+    extra=(-I assets/generated)
+  fi
+  # -ffp-contract=off keeps the float maths identical on every compiler; the
+  # prelude swaps atan2f for a libm-independent one (see tests/host/shim/host_prelude.h).
+  "$CXX" -std=c++17 -Wall -ffp-contract=off -include tests/host/shim/host_prelude.h \
+    -I tests/host/shim -I tests/host -I "src/boards/$board" "${extra[@]}" -I src/display -DCLAWDIO_LANG_PT \
+    tests/display_baseline_test.cpp tests/host/mem_panel.cpp tests/host/host_stubs.cpp \
+    src/display/display_engine.cpp src/display/gauge_renderer.cpp src/display/text_renderer.cpp \
+    src/display/icons.cpp src/i18n/i18n.cpp src/i18n/lang_en.cpp "${langs[@]}" \
+    -o "$OUT/display_baseline_$board" || return 1
+  local flag=(); [ -n "${UPDATE_GOLDEN:-}" ] && flag=(--update)
+  mkdir -p "tests/golden/display/$board"
+  # tr: a Windows build prints CRLF.
+  for sc in $("$OUT/display_baseline_$board" --list | tr -d '\r'); do
+    "$OUT/display_baseline_$board" "$sc" --golden "tests/golden/display/$board" "${flag[@]}" || rc=1
+  done
+  return $rc
+}
+
 step pio_envs_test "$PYTHON" tests/pio_envs_test.py
 step touch_gesture_test host_test touch_gesture_test src/input
 step header_strip_test host_test header_strip_test src/display
@@ -56,6 +85,8 @@ step health_view_test host_test health_view_test src/display
 step html_escape_test host_test html_escape_test src/utils
 step i18n_core_test host_test i18n_core_test src/i18n
 step status_payload_test status_payload_test
+step display_baseline_c3 display_baseline_test c3
+step display_baseline_core2 display_baseline_test core2
 step ascii_only_language_files ascii_only_language_files
 
 if [ "${#failed[@]}" -gt 0 ]; then
