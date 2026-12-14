@@ -40,7 +40,7 @@ from accounts import load_accounts, parse_accounts
 from expressions import EXPRESSIONS, get_expression
 from credentials import get_claude_token
 
-DISCOVERY_PORT = 52944
+from ports import DEFAULT_PORT, DISCOVERY_PORT  # noqa: F401 (re-exported to the window)
 
 
 def local_ip():
@@ -70,7 +70,7 @@ class DaemonController(QObject):
     # Emitted right after an expression is explicitly sent (key, label).
     expressionSent = pyqtSignal(str, str)
 
-    def __init__(self, port=52943, poll_interval=300, parent=None):
+    def __init__(self, port=DEFAULT_PORT, poll_interval=300, parent=None):
         super().__init__(parent)
         self.port = port
         self.poll_interval = poll_interval

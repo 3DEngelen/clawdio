@@ -2,7 +2,9 @@ import socket
 import threading
 import logging
 
-def start_discovery_server(http_port=52943, discovery_port=52944):
+from ports import DEFAULT_PORT, DISCOVERY_PORT
+
+def start_discovery_server(http_port=DEFAULT_PORT, discovery_port=DISCOVERY_PORT):
     def serve():
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         # Allows broadcasting and reusing address

@@ -39,7 +39,9 @@ except ImportError:
 
 from dotenv import load_dotenv
 
+import ports
 import status_payload
+from ports import DISCOVERY_PORT
 import daemon as daemon_core
 from jsonl_watcher import JsonlWatcher
 from accounts import load_accounts
@@ -64,7 +66,7 @@ def _clear():
 def _header(subtitle, port):
     info = (
         f"[dim]Server:[/dim] http://{LOCAL_IP}:{port}/api/status"
-        f"   [dim]UDP discovery:[/dim] port 52944"
+        f"   [dim]UDP discovery:[/dim] port {DISCOVERY_PORT}"
     )
     console.print(Panel(Align.center(info), title=f"[bold]ClawdIO - {subtitle}[/bold]",
                          border_style="blue", box=box.ROUNDED))
@@ -293,7 +295,7 @@ def main_menu(port):
 
 def main():
     load_dotenv()
-    port = int(os.environ.get("CLAWDIO_PORT", "52943"))
+    port = ports.configured_port()
 
     global LOCAL_IP
     LOCAL_IP = _local_ip()

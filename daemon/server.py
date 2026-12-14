@@ -1,5 +1,6 @@
 from flask import Flask, jsonify
 import status_payload
+from ports import DEFAULT_PORT
 import logging
 import time
 
@@ -32,7 +33,7 @@ def get_status():
     return jsonify(payload.snapshot())
 
 
-def start_server(port=52943):
+def start_server(port=DEFAULT_PORT):
     # Disable flask logging for clean output
     log = logging.getLogger('werkzeug')
     log.setLevel(logging.ERROR)
