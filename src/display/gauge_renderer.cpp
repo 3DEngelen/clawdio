@@ -188,10 +188,14 @@ void GaugeRenderer::render(const GaugeSpec &spec, float percentage, usage_level_
                         _line_buf[idx] = COLOR_BLACK;
                     }
                 } else {
-                    // We must clear the pixels outside the sweep but still inside the ring
+                    // Outside the sweep but inside the ring. Black-fill it, except on the hero layout: the
+                    // opening sits over its "SESSION 5H" and timer rows, and nothing ever draws a colour
+                    // there, so painting it black each frame only makes that text flicker.
+#if !HAS_HERO_LAYOUT
                     pixel_valid[idx] = true;
                     _line_buf[idx] = COLOR_BLACK;  // Outside arc sweep
                     has_arc_pixel = true;
+#endif
                 }
             }
         }

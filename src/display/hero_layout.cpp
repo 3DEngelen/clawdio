@@ -60,7 +60,7 @@ static void _timer(const layout_frame_t &f) {
     if (f.focus) return;
     const hero_layout_t &h = _geometry(*f.view);
     TextRenderer::clear_region(HERO_TIMER_CLEAR_X, h.timer_clear_y, HERO_TIMER_CLEAR_W, h.timer_clear_h);
-    TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.label_y, I18n::tr(S_SESSION_5H), COLOR_TEXT_SECONDARY, true, 1);
+    TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.label_y, I18n::tr(S_SESSION_5H), COLOR_TEXT_SECONDARY, true, 2);
     if (!f.view->session.known) return;   // no reading, no countdown
     char when[24];
     usage_format_reset(when, sizeof(when), f.view->session.reset_sec / 60);
@@ -173,6 +173,7 @@ static void _notification(const layout_frame_t &f) {
 
 float HeroLayout::gauge_fill(uint8_t used_pct) { return usage_remaining_pct(used_pct) / 100.0f; }
 bool HeroLayout::weekly_shows_reset() { return true; }
+bool HeroLayout::ring_cuts_text() { return false; }   // the ring never paints the opening below it
 bool HeroLayout::focus_clears_background() { return true; }   // the strip appears and goes
 
 #if HAS_HEADER_STRIP
