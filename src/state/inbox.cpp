@@ -15,6 +15,22 @@ bool Inbox::post(const event_t &e) {
         case EVENT_STATUS:
             _status = e.status;
             _has_status = true;
+            _has_link = false;      // the poll after the failure worked
+            return true;
+        case EVENT_WIFI:
+            _wifi = e.wifi;
+            _has_wifi = true;
+            return true;
+        case EVENT_WAKE:
+            _has_wake = true;
+            return true;
+        case EVENT_LINK_FAILURE:
+            _link = e.link;
+            _has_link = true;
+            return true;
+        case EVENT_NOTIFY:
+            _notify = e.notify;
+            _has_notify = true;
             return true;
         case EVENT_DEBUG:
             _debug = e.debug;
@@ -40,10 +56,32 @@ bool Inbox::take(event_t &out) {
         _has_status = false;
         return true;
     }
+    if (_has_link) {
+        out = event_link_failure(_link.message_id, _link.usage_invalid, _link.mark_error);
+        _has_link = false;
+        return true;
+    }
+    if (_has_wifi) {
+        out = event_wifi(_wifi);
+        _has_wifi = false;
+        return true;
+    }
+    if (_has_notify) {
+        memset(&out, 0, sizeof(out));
+        out.kind = EVENT_NOTIFY;
+        out.notify = _notify;
+        _has_notify = false;
+        return true;
+    }
     if (_swipe_n > 0) {
         out = event_swipe(_swipes[_swipe_head]);
         _swipe_head = (uint8_t)((_swipe_head + 1) % SWIPE_CAPACITY);
         _swipe_n--;
+        return true;
+    }
+    if (_has_wake) {
+        out = event_wake();
+        _has_wake = false;
         return true;
     }
     if (_has_debug) {
@@ -58,6 +96,7 @@ void Inbox::clear() {
     InboxGuard g(_lock);
     _has_status = false;
     _has_debug = false;
+    _has_wifi = _has_wake = _has_link = _has_notify = false;
     _swipe_head = 0;
     _swipe_n = 0;
     _dropped_swipes = 0;

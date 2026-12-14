@@ -2,6 +2,7 @@
 // Test-side controls for the state machine shell stand-ins in state_stubs.cpp.
 #include <stdint.h>
 #include "../../src/state/app_state.h"
+#include "../../src/display/view_model.h"
 
 namespace HostState {
     void set_millis(uint32_t ms);
@@ -17,12 +18,14 @@ namespace HostState {
     extern int      anim_last_played;           // anim_id_t, -1 = none
     extern int      anim_last_base;             // anim_id_t, -1 = none
     extern int      anim_last_queued;           // anim_id_t, -1 = none
-    extern int      focus_set_count;
-    extern bool     focus_on;
-    extern char     focus_text[64];
-    extern int      gauge_mode;
-    extern bool     usage_visible;
-    extern int      brightness;
+    // What the machine told the screen, read from its published snapshot.
+    bool        focus_on();
+    const char *focus_text();
+    int         gauge_mode();
+    bool        usage_visible();
+    int         brightness();
+    const char *notification();         // the Notification line as published
+    display_view_t snapshot();
     extern int      messenger_last_state;       // app_state_t, -1 = none
     // Every anim_id_t passed to AnimEngine::play, in order.
     extern int      played[16];

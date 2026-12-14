@@ -29,6 +29,9 @@
 #include "host/host_stubs.h"
 #include "../src/display/display_engine.h"
 #include "../src/display/view_model.h"
+#include "../src/display/usage_view.h"
+#include "../src/display/header_strip.h"
+#include "../src/config/config.h"
 #include "../src/i18n/i18n.h"
 #include "../src/display/hero_layout.h"
 #include "../src/display/round_layout.h"
@@ -52,12 +55,27 @@ static int failures = 0;
 
 struct Usage { int s, w; uint32_t sr, wr; bool stale; };
 
+// The snapshot the state machine would publish (view_model.h); every input to the screen goes
+// through DisplayEngine::apply(), the one entry point the display task uses (#82).
+static display_view_t V = display_view_initial();
+static void show() { DisplayEngine::apply(V); }
+
 static void feed(const Usage &u) {
-    token_data_t t = g_app_data.tokens;
-    t.session_pct = u.s;  t.weekly_pct = u.w;
-    t.session_reset_min = u.sr;  t.weekly_reset_min = u.wr;
-    t.valid = true;  t.stale = u.stale;
-    DisplayEngine::update_tokens(t);
+    V.has_reading = true;
+    V.session = { true, (uint8_t)u.s, u.sr * 60u, usage_level(u.s, TOKEN_WARNING_PCT, TOKEN_LOW_PCT) };
+    V.weekly  = { true, (uint8_t)u.w, u.wr * 60u, usage_level(u.w, TOKEN_WARNING_PCT, TOKEN_LOW_PCT) };
+    V.stale = u.stale;
+    show();
+}
+static void notify(const char *text) { strncpy(V.notification, text, sizeof(V.notification) - 1); show(); }
+static void focus(bool on, const char *text) { V.focus = on; strncpy(V.focus_text, text, sizeof(V.focus_text) - 1); show(); }
+static void usage_block(bool visible) { V.usage_visible = visible; show(); }
+static void wifi(uint8_t icon) { V.wifi = icon; show(); }
+// Header strip as the state machine fills it from Accounts (label formatted, "ACCT n" when empty).
+static void accounts(uint8_t count, uint8_t displayed, const char *label, bool attention) {
+    V.header.account_count = count; V.header.displayed = displayed; V.header.hidden_attention = attention;
+    header_label(V.header.label, sizeof(V.header.label), label, displayed);
+    show();
 }
 
 // A synthetic two-colour checkerboard mascot: no sprite asset needed, and none of
@@ -74,13 +92,11 @@ static const Usage OK_USAGE = {42, 10, 125, 6000, false};
 
 static void base() {
     Host::set_millis(0);
-    g_app_data.tokens.warning_pct = TOKEN_WARNING_PCT;
-    g_app_data.tokens.low_pct = TOKEN_LOW_PCT;
-    g_app_data.tokens.critical_pct = TOKEN_CRITICAL_PCT;
-    strcpy(g_app_data.lang, "en");
+    V = display_view_initial();
+    I18n::set_lang("en");
     DisplayEngine::init();
     synthetic_mascot();
-    DisplayEngine::update_wifi_icon(2);
+    wifi(2);
 }
 
 struct Scenario { const char *name; void (*setup)(); };
@@ -90,21 +106,21 @@ static void sc_ok()              { base(); feed(OK_USAGE); }
 // (and a full gauge on the hero layout): Unknown usage drawn as a number. This
 // baseline records the current behaviour; fixing it is a deliberate golden change.
 static void sc_unknown()         { base(); }
-static void sc_stale()           { base(); feed({42, 10, 125, 6000, true}); DisplayEngine::update_notification("Data is old"); }
+static void sc_stale()           { base(); feed({42, 10, 125, 6000, true}); notify("Data is old"); }
 static void sc_level_ok()        { base(); feed({20, 20, 60, 600, false}); }
 static void sc_level_warn()      { base(); feed({60, 55, 60, 600, false}); }
 static void sc_level_low()       { base(); feed({85, 82, 60, 600, false}); }
 static void sc_level_critical()  { base(); feed({97, 100, 5, 60, false}); }
 static void sc_weekly_days()     { base(); feed({42, 10, 125, 10000, false}); }   // "6d 22h"
-static void sc_notif_long()      { base(); feed(OK_USAGE); DisplayEngine::update_notification("Editing display_engine.cpp now"); }
-static void sc_focus()           { base(); feed(OK_USAGE); DisplayEngine::set_focus_mode(true, "CONNECTING..."); }
-static void sc_usage_hidden()    { base(); feed(OK_USAGE); DisplayEngine::set_usage_visible(false); }
-static void sc_wifi_off()        { base(); feed(OK_USAGE); DisplayEngine::update_wifi_icon(0); }
+static void sc_notif_long()      { base(); feed(OK_USAGE); notify("Editing display_engine.cpp now"); }
+static void sc_focus()           { base(); feed(OK_USAGE); focus(true, "CONNECTING..."); }
+static void sc_usage_hidden()    { base(); feed(OK_USAGE); usage_block(false); }
+static void sc_wifi_off()        { base(); feed(OK_USAGE); wifi(0); }
 #if HAS_HEADER_STRIP
-static void sc_two_accounts()    { base(); Host::set_accounts(2, 0, "WORK", true);  feed(OK_USAGE); DisplayEngine::update_notification("Reading main.py"); }
-static void sc_two_accounts_b()  { base(); Host::set_millis(700); Host::set_accounts(2, 1, "PERSONAL", true); feed({85, 30, 90, 3000, false});
-                                   DisplayEngine::update_notification("Editing display_engine.cpp now"); }
-static void sc_two_accounts_idle() { base(); Host::set_accounts(2, 0, "", false); feed(OK_USAGE); }   // empty Label -> "ACCT 1", no pulse dot
+static void sc_two_accounts()    { base(); accounts(2, 0, "WORK", true);  feed(OK_USAGE); notify("Reading main.py"); }
+static void sc_two_accounts_b()  { base(); Host::set_millis(700); accounts(2, 1, "PERSONAL", true); feed({85, 30, 90, 3000, false});
+                                   notify("Editing display_engine.cpp now"); }
+static void sc_two_accounts_idle() { base(); accounts(2, 0, "", false); feed(OK_USAGE); }   // empty Label -> "ACCT 1", no pulse dot
 #endif
 
 static const Scenario SCENARIOS[] = {
@@ -303,28 +319,28 @@ static void step(const char *what, void (*action)(), const Touch &want) {
       if (nd) { std::printf("FAIL dirty '%s': incremental render differs from a full redraw (%d px, first at %d,%d)\n", what, nd, fx, fy); failures++; } }
 }
 
-static void a_noop()          { feed({42, 10, 125, 6000, false}); DisplayEngine::update_notification(""); }
+static void a_noop()          { feed({42, 10, 125, 6000, false}); notify(""); }
 static void a_session_pct()   { feed({43, 10, 125, 6000, false}); }
 static void a_session_level() { feed({60, 10, 125, 6000, false}); }
 static void a_weekly()        { feed({60, 30, 125, 6000, false}); }
 static void a_reset()         { feed({60, 30, 126, 6000, false}); }
 static void a_weekly_reset()  { feed({60, 30, 126, 6100, false}); }
 static void a_stale()         { feed({60, 30, 126, 6100, true}); }
-static void a_notif()         { DisplayEngine::update_notification("Reading main.py"); }
-static void a_notif_same()    { DisplayEngine::update_notification("Reading main.py"); }
-static void a_hide_usage()    { DisplayEngine::set_usage_visible(false); }
-static void a_show_usage()    { DisplayEngine::set_usage_visible(true); }
-static void a_wifi()          { DisplayEngine::update_wifi_icon(1); }
-static void a_focus_on()      { DisplayEngine::set_focus_mode(true, "SLEEPING"); }
-static void a_focus_text()    { DisplayEngine::set_focus_mode(true, "WAKING"); }
-static void a_focus_off()     { DisplayEngine::set_focus_mode(false); }
+static void a_notif()         { notify("Reading main.py"); }
+static void a_notif_same()    { notify("Reading main.py"); }
+static void a_hide_usage()    { usage_block(false); }
+static void a_show_usage()    { usage_block(true); }
+static void a_wifi()          { wifi(1); }
+static void a_focus_on()      { focus(true, "SLEEPING"); }
+static void a_focus_text()    { focus(true, "WAKING"); }
+static void a_focus_off()     { focus(false, ""); }
 #if HAS_HEADER_STRIP
-static void a_two()           { Host::set_accounts(2, 0, "WORK", false); }
-static void a_label()         { Host::set_accounts(2, 0, "HOME", false); }
-static void a_dot_on()        { Host::set_accounts(2, 0, "HOME", true); }
+static void a_two()           { accounts(2, 0, "WORK", false); }
+static void a_label()         { accounts(2, 0, "HOME", false); }
+static void a_dot_on()        { accounts(2, 0, "HOME", true); }
 static void a_dot_dim()       { Host::set_millis(700); }
-static void a_dot_off()       { Host::set_accounts(2, 0, "HOME", false); }
-static void a_one()           { Host::set_accounts(1, 0, "HOME", false); }
+static void a_dot_off()       { accounts(2, 0, "HOME", false); }
+static void a_one()           { accounts(1, 0, "HOME", false); }
 #endif
 
 // Draw every layer through the Board's layout alone and report which paint anything.

@@ -8,10 +8,12 @@
 //
 // The daemon sends account 1 as the flat payload fields and an optional
 // account 2 as the nested "a2" object. Each account keeps its own slot here.
-// Everything else (state machine, mascot, gauges) stays single-instance and
-// reads g_app_data: bind() copies the displayed slot into it, so switching
-// accounts re-derives LOW_TOKENS/SAD/ENDING and the animation with no other
+// Everything else (state machine, mascot, gauges) stays single-instance: the state
+// machine binds the displayed slot into its own data on a swap and after every payload, so
+// switching accounts re-derives LOW_TOKENS/SAD/ENDING and the animation with no other
 // change. Boot shows account 1; the choice is not persisted.
+// Since #82 only the logic task touches the slots, and the display task reads the Header
+// strip from the published snapshot, never from here.
 // =============================================================
 
 #define ACCOUNT_MAX        2
@@ -33,12 +35,11 @@ typedef struct {
 
 namespace Accounts {
 
-    // The slots, the displayed index and g_app_data's bound copy are written
-    // by the poll task (parser) and by the display task (touch swap) and read
-    // by both. One recursive mutex guards them: every function below takes it
-    // itself, and a caller that needs several steps to be atomic (the parser:
-    // fill slots, bind, publish; the header reading a label) holds a Guard
-    // across them. Never block while holding it.
+    // The slots and the displayed index are written and read by the logic task
+    // (payloads and swipes are events it applies). The recursive mutex stays for now: every
+    // function below takes it itself, and a caller that needs several steps to be atomic
+    // (applying a payload: fill slots, bind) holds a Guard across them. Never block while
+    // holding it.
     void lock();
     void unlock();
     struct Guard {
@@ -59,23 +60,18 @@ namespace Accounts {
     uint8_t displayed();
 
     // Choose the displayed account. Returns false (and changes nothing) if
-    // the index is out of range or already displayed. Takes effect on the
-    // screen immediately once the daemon link is up.
+    // the index is out of range or already displayed. The caller (the state
+    // machine) rebinds and republishes when the daemon link is up.
     bool select(uint8_t index);
 
-    // Copy the displayed slot into g_app_data (tokens, activity, last_error).
-    void bind();
-
-    // Push g_app_data's tokens and per-account problem notice to the display.
-    void publish();
-
     // Whether the daemon was reachable on the last poll. While it is not,
-    // select() only moves the index; the next successful poll rebinds.
+    // a swap only moves the index; the next successful poll rebinds.
     void set_link_ok(bool ok);
+    bool link_ok();
 
-    // Header dot: the account that is NOT displayed is working or at a limit.
-    // Always false with one account.
-    bool hidden_needs_attention();
+    // Header dot: the account that is NOT displayed is working, rate limited or at
+    // `critical_pct` or more. Always false with one account.
+    bool hidden_needs_attention(uint8_t critical_pct);
 
     // The hidden account's work activity (ACTIVITY_IDLE with one account, or
     // when it is only logged out / erroring / rate limited). The

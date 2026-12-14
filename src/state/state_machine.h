@@ -3,32 +3,44 @@
 #include "app_state.h"
 #include "accounts.h"
 #include "inbox.h"
+#include "notification_line.h"
+#include "../display/view_model.h"
 
 // =============================================================
 // State Machine - transition logic behind one inbox
 //
 // THREADING RULES (the one place they are written down; inbox.h has the queue's side)
-//   Who POSTS    any task, through post(): the API task (a parsed Status payload and the
-//                control panel's debug override), the display task (touch swipe), the
-//                Setup portal / Daemon Mode path (debug override). post() only copies the
-//                event into the bounded Inbox under a short critical section.
+//   Who POSTS    any task, through post(): the API task (a parsed Status payload, a link
+//                failure, a message for the Notification line, the control panel's debug
+//                override), the display task (touch swipe, touch wake), the WiFi task (its
+//                connection status), the Setup portal / Daemon Mode path (debug override).
+//                post() only copies the event into the bounded Inbox under a short critical
+//                section. Nothing else of this module is callable from another task, with the
+//                three reads below.
 //   Who APPLIES  only the logic task, in tick() / apply_pending(). Applying an event writes
-//                g_app_data and the Accounts slots, and runs the transitions and the engine
-//                commands, so there is exactly one writer of the Expression state and of
-//                everything the payload carries. The debug override is applied there too,
-//                no longer on the API task. enter_debug_state / exit_debug_override /
-//                force_state / evaluate / on_account_reading / on_account_swap are the logic
-//                task's (or a test's) calls; no other task may call them.
-//   Who READS    get_state() and the g_app_data fields are plain reads of values only the
-//                logic task writes: other tasks (touch, API poll interval, messenger) may
-//                read them but there is NO MUTEX around g_app_data. A read can be one tick
-//                old and, for a string, a tick can land in the middle of the copy; a
-//                consistent snapshot for the display is the next ticket (#82). Accounts
-//                keeps its own recursive mutex (accounts.h): the logic task takes it while
-//                applying, the display task for the Header strip.
-//   Known exceptions, still direct writes from other tasks, to be posted in #82:
-//                request_wake() (one flag, touch), on_link_failure() (API task writes
-//                g_app_data.activity / last_error), and g_app_data.wifi_status (WiFi task).
+//                the machine's own data and the Accounts slots, and runs the transitions and
+//                the engine commands, so there is exactly one writer of the Expression state and
+//                of everything the payload carries. enter_debug_state / exit_debug_override /
+//                force_state / evaluate / on_account_reading / on_account_swap /
+//                on_link_failure / show_focus_text / line() are the logic task's (or a test's)
+//                calls; no other task may call them.
+//   Who READS    * the display task: read_snapshot() returns a consistent copy of the published
+//                  display_view_t (display/view_model.h), made under the inbox lock seam, one
+//                  struct copy long. The display task reads nothing else of the machine.
+//                * get_state() and activity() are single-byte reads of values only the logic task
+//                  writes (the touch gesture and the API poll interval); a read can be one tick
+//                  old, which both tolerate.
+//                There is NO global app data any more: the machine's data is private to
+//                state_machine.cpp. Accounts keeps its recursive mutex (accounts.h), taken by the
+//                logic task only.
+//   Nothing is a direct cross-task write any more: the wake flag, the link failure and the
+//   WiFi status that #81 left are events (EVENT_WAKE, EVENT_LINK_FAILURE, EVENT_WIFI), and
+//   the messages other tasks put on the Notification line are EVENT_NOTIFY.
+//
+// THE NOTIFICATION LINE has one owner, NotificationLine (notification_line.h), held here: the
+// messenger's narration, the Detail text, the per-Account notice and the link messages are
+// priority slots, the highest non-empty one is shown, and the published snapshot carries the
+// result. Colliding messages resolve by priority, so the line does not flicker between writers.
 // =============================================================
 
 namespace StateMachine {
@@ -50,6 +62,28 @@ namespace StateMachine {
     // ~50 ms instead of waiting up to a whole LOGIC_TICK_MS; the transition cadence (and so
     // the random micro-interaction rate) stays one evaluation per LOGIC_TICK_MS.
     void apply_pending(uint32_t now_ms);
+
+    // The published display snapshot, copied under a short critical section (the inbox lock
+    // seam). Safe from ANY task; the display task is the reader. Returns the snapshot's sequence
+    // number: it changes whenever the snapshot may differ from the one read before, so the
+    // reader can skip a frame that has nothing new.
+    uint32_t read_snapshot(display_view_t &out);
+
+    // The Notification line's owner (logic task only: the messenger asks for narration and Detail
+    // through it; other tasks post EVENT_NOTIFY).
+    NotificationLine &line();
+
+    // The current 'det' text, and the bound Account's Activity (logic task; activity() is also
+    // a one-byte read for the API task's poll interval).
+    const char *activity_detail();
+    activity_t  activity();
+
+    // Logic task only: a new Focus mode text while Focus mode is on (the messenger's setup
+    // and connecting rotation).
+    void show_focus_text(const char *text);
+
+    // Tests only: the machine's private data, to arrange a scenario directly.
+    machine_data_t &test_data();
 
     // The queue, for its statistics (dropped_swipes) and for tests (clear). Do not call
     // take() on it outside tick().
@@ -81,10 +115,6 @@ namespace StateMachine {
 
     bool is_debug_override();
 
-    // Ask the logic task to wake the device from SLEEPING/YAWNING on its next
-    // tick (back to IDLE, backlight full). Safe to call from another task (a single
-    // flag, see the known exceptions above); a request made while awake is discarded.
-    void request_wake();
     // Call after the displayed account changed, so a per-account problem
     // screen (login required etc.) is re-evaluated at once. Logic task only: a swipe
     // event calls it itself.
@@ -100,6 +130,7 @@ namespace StateMachine {
 
     // The Daemon could not be reached or its answer was unusable: an error Activity. `message`
     // (nullable) becomes the error text; `usage_invalid` also marks the usage reading not valid.
+    // Logic task only: the API task posts event_link_failure().
     void on_link_failure(const char *message, bool usage_invalid);
 
 } // namespace StateMachine

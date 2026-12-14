@@ -12,6 +12,7 @@
 #include "wifi/wifi_task.h"
 #include "api/api_task.h"
 #include "state/app_state.h"
+#include "state/state_machine.h"
 
 // =============================================================
 // Claude Code Desktop Companion — Main Entry Point
@@ -45,10 +46,10 @@ void setup() {
     LOG_MAIN("Playing boot animation...");
     DisplayEngine::play_boot_animation();
     
-    // Set initial UI state
-    DisplayEngine::update_notification(I18n::tr(S_CONNECTING_SHORT));
-    DisplayEngine::update_gauge(0.0f);
-    DisplayEngine::update_wifi_icon(0);
+    // Initial UI state: the published snapshot starts with an empty gauge and the WiFi icon
+    // off; the first message is an event like every other. Narration priority: the first
+    // state change's own line replaces it.
+    StateMachine::post(event_notify_id(NOTIF_NARRATION, S_CONNECTING_SHORT));
     
     LOG_MAIN("Free heap after display: %d bytes", ESP.getFreeHeap());
     
