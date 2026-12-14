@@ -39,6 +39,8 @@ except ImportError:
 
 from dotenv import load_dotenv
 
+import device_settings
+
 import status_payload
 import daemon as daemon_core
 from jsonl_watcher import JsonlWatcher
@@ -117,7 +119,7 @@ def run_automatic_mode(port):
     console.print("[green]Running on real usage: local activity (JSONL) + Anthropic API polling.[/green]")
     console.print("[dim]Ctrl+C to go back to the menu.[/dim]\n")
 
-    poll_interval = int(os.environ.get("CLAWDIO_POLL_INTERVAL", "300"))
+    poll_interval = int(os.environ.get("CLAWDIO_POLL_INTERVAL", device_settings.DEFAULT_POLL_INTERVAL))
     accounts = load_accounts()  # CLAWDIO_ACCOUNTS="Label=dir;Label2=dir2" (max 2)
     watcher = JsonlWatcher(accounts[0].projects_dir)
     watcher.start()

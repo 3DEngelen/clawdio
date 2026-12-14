@@ -32,6 +32,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from gui import i18n
 
+import device_settings
 import server
 import status_payload
 import daemon as daemon_core
@@ -70,7 +71,7 @@ class DaemonController(QObject):
     # Emitted right after an expression is explicitly sent (key, label).
     expressionSent = pyqtSignal(str, str)
 
-    def __init__(self, port=52943, poll_interval=300, parent=None):
+    def __init__(self, port=52943, poll_interval=device_settings.DEFAULT_POLL_INTERVAL, parent=None):
         super().__init__(parent)
         self.port = port
         self.poll_interval = poll_interval
@@ -160,12 +161,10 @@ class DaemonController(QObject):
             code = None  # "use the Device's own setting": left out of the payload
         status_payload.default.set_language(code)
 
-    def set_token_thresholds(self, warning_pct, low_pct, critical_pct):
-        """Pushes the GUI's usage-% thresholds into the shared state, same
-        relay pattern as set_language() - the firmware reads 'twp'/'tlp'/'tcp'
-        to decide when to switch to LOW_TOKENS/SAD/ENDING and to color the
-        gauge, instead of relying purely on its own config.h defaults."""
-        status_payload.default.set_thresholds(warning_pct, low_pct, critical_pct)
+    def set_device_settings(self, settings):
+        """Pushes the Device settings into the Status payload; unset ones are
+        left out (device_settings.apply)."""
+        device_settings.apply(status_payload.default, settings)
 
     # ------------------------------------------------------------------
     # Automatic mode
