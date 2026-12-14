@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+import status_payload
 import usage_sources as us
 from usage_sources import OAuthUsageSource, UsageSourceSelector, parse_oauth_usage
 
@@ -175,7 +176,7 @@ def test_poller_default_sources_fall_back_and_publish_same_shape(monkeypatch):
     from accounts import Account
     from test_poller import FakeWatcher
 
-    server.configure_accounts(["A"])
+    status_payload.default.configure_accounts(["A"])
     patch_get(monkeypatch, Resp(404))
     p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(last_prompt_at=time.time() - 30),
                              token_fn=lambda: "t")
@@ -312,7 +313,7 @@ def _status():
 
 def test_forced_403_end_to_end_keeps_readings_flowing(monkeypatch):
     import server
-    server.configure_accounts(["A"])
+    status_payload.default.configure_accounts(["A"])
     patch_get(monkeypatch, Resp(403))
     p = _poller()
     p.usage_sources.message_cls = Msg
@@ -323,7 +324,7 @@ def test_forced_403_end_to_end_keeps_readings_flowing(monkeypatch):
 
 def test_poller_down_publishes_hs_down(monkeypatch):
     import server
-    server.configure_accounts(["A"])
+    status_payload.default.configure_accounts(["A"])
     patch_get(monkeypatch, Resp(401))
     _poller().fetch()
     body = _status()
@@ -332,7 +333,7 @@ def test_poller_down_publishes_hs_down(monkeypatch):
 
 def test_poller_no_token_is_down():
     import server
-    server.configure_accounts(["A", "B"])
+    status_payload.default.configure_accounts(["A", "B"])
     p = _poller(1, token=None)
     p.fetch()
     assert _status()["a2"]["hs"] == "down"

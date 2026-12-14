@@ -148,12 +148,6 @@ class StatusPayload:
                 body["a2"] = _wire(self._a2)
             return body
 
-    # --- legacy -------------------------------------------------------------
-    def apply_legacy(self, fields, account=1):
-        """Merge of raw wire keys, for the old `server.update_state` wrapper
-        only. Goes away once every caller passes typed facts."""
-        self._merge(account, fields)
-
     # --- internals ----------------------------------------------------------
     def _merge(self, account, fields):
         """Applies wire fields to an Account. A None value removes the key.

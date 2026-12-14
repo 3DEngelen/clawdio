@@ -339,14 +339,3 @@ def test_endpoint_serves_the_snapshot():
     got = server.app.test_client().get("/api/status").get_json()
     assert got == status_payload.default.snapshot()
     assert got["s"] == 12
-
-
-def test_legacy_wrappers_delegate_to_the_module():
-    server.configure_accounts(["A", "B"])
-    server.update_state({"s": 9})
-    server.update_state({"s": 8, "det": "x"}, account=2)
-    assert status_payload.default.snapshot()["s"] == 9
-    assert status_payload.default.snapshot()["a2"]["s"] == 8
-    assert "det" not in status_payload.default.snapshot()["a2"]
-    assert server.get_state() == status_payload.default.snapshot()
-    assert server.get_lang() == "en"  # unset language reads as English for the watcher
