@@ -205,7 +205,25 @@ static void test_link_message_is_timed() {
           "a link message ends by itself");
 }
 
+// The transport setting (#89) is an event too. It coalesces (a level, latest wins) and is taken
+// before a payload, so the mode is known when the first line is applied.
+static void test_transport_event() {
+    Inbox in(kLock);
+    in.post(status_with_session(7));
+    in.post(event_transport(TRANSPORT_WIFI));
+    in.post(event_transport(TRANSPORT_USB));
+    in.post(event_swipe(SWIPE_LEFT));
+    const Drained d = drain(in);
+    CHECK(d.n == 3, "one transport event (got %d)", d.n);
+    CHECK(d.n == 3 && d.ev[0].kind == EVENT_TRANSPORT && d.ev[0].transport == TRANSPORT_USB, "transport first, latest wins");
+    CHECK(d.n == 3 && d.ev[1].kind == EVENT_STATUS, "then the payload");
+    in.post(event_transport(TRANSPORT_USB));
+    in.clear();
+    CHECK(drain(in).n == 0, "clear drops it");
+}
+
 int main() {
+    test_transport_event();
     test_notify_one_slot_per_priority();
     test_link_message_is_timed();
     test_cross_task_events();

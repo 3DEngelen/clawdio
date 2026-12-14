@@ -209,6 +209,16 @@ firmware_dialect_compile() {
     # The USB serial receiver is pure; the serial task glue (Serial, FreeRTOS) is CI only.
     # ArduinoJson is not needed to compile it, only the parser's header.
     "$CXX" "${flags[@]}" -I src/api src/api/serial_status.cpp -o "$OUT/dialect_${board}_serial_status.o" || { echo "gnu++11 failed: $board serial_status.cpp"; rc=1; }
+    # The USB transport (#89): the pure freshness rule and the transport setting's meaning (headers
+    # only); the NVS glue (transport_pref.cpp) and the portal need the real Arduino headers: CI only.
+    for h in link_freshness; do
+      tu="$OUT/dialect_${board}_$h.cpp"
+      printf '#include "%s.h"\n' "$h" > "$tu"
+      "$CXX" "${flags[@]}" -I src/state "$tu" -o "$tu.o" || { echo "gnu++11 failed: $board $h.h"; rc=1; }
+    done
+    tu="$OUT/dialect_${board}_transport.cpp"
+    printf '#include "transport.h"\n' > "$tu"
+    "$CXX" "${flags[@]}" -I src/config "$tu" -o "$tu.o" || { echo "gnu++11 failed: $board transport.h"; rc=1; }
     # board_layout.h is reached through config.h; include it directly as well.
     tu="$OUT/dialect_${board}_board_layout.cpp"
     printf '#include "board_layout.h"\n' > "$tu"
@@ -230,6 +240,8 @@ step html_escape_test host_test html_escape_test src/utils
 step i18n_core_test host_test i18n_core_test src/i18n
 step status_payload_test status_payload_test
 step serial_status_test serial_status_test
+step link_freshness_test host_test link_freshness_test src/state
+step transport_test host_test transport_test src/config
 step state_transition_test state_transition_test
 step notification_line_test notification_line_test
 step inbox_test inbox_test

@@ -17,6 +17,10 @@ bool Inbox::post(const event_t &e) {
             _has_status = true;
             _has_link = false;      // the poll after the failure worked
             return true;
+        case EVENT_TRANSPORT:
+            _transport = e.transport;
+            _has_transport = true;
+            return true;
         case EVENT_WIFI:
             _wifi = e.wifi;
             _has_wifi = true;
@@ -52,6 +56,11 @@ bool Inbox::post(const event_t &e) {
 
 bool Inbox::take(event_t &out) {
     InboxGuard g(_lock);
+    if (_has_transport) {
+        out = event_transport(_transport);
+        _has_transport = false;
+        return true;
+    }
     if (_has_status) {
         out = event_status(_status);
         _has_status = false;
@@ -98,7 +107,7 @@ void Inbox::clear() {
     InboxGuard g(_lock);
     _has_status = false;
     _has_debug = false;
-    _has_wifi = _has_wake = _has_link = false;
+    _has_wifi = _has_wake = _has_link = _has_transport = false;
     for (int p = 0; p < NOTIF_PRIO_COUNT; p++) _has_notify[p] = false;
     _swipe_head = 0;
     _swipe_n = 0;

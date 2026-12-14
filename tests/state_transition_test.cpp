@@ -191,7 +191,37 @@ static void test_reading_policy() {
     CHECK(!transition_weekly_reset_seen(true, 0, 0, 0, 0), "unchanged low reading");
 }
 
+// USB transport (ticket #89): there is no WiFi, so BOOT never goes through the WiFi states;
+// it waits for the first valid line and then goes straight to IDLE.
+static void test_usb_transport_skips_wifi_states() {
+    transition_inputs_t in = quiet_inputs();
+    in.usb_transport = true;
+    in.wifi = APP_WIFI_OFF;   // nothing ever posts a WiFi status in USB mode
+    Dice d = { 7, 0 }; transition_random_t rng = { roll, &d };
+
+    transition_state_t st = in_state(STATE_BOOT, 0);
+    in.link_seen = false;
+    CHECK(!transition_evaluate(st, in, 100, rng).changed, "USB boot waits for the first line");
+    in.link_seen = true;
+    transition_result_t r = transition_evaluate(st, in, 200, rng);
+    CHECK(r.changed && r.next == STATE_IDLE, "USB boot goes straight to IDLE after the first line");
+
+    // A WiFi failure status (never posted in USB mode) is not acted on either.
+    in.wifi = APP_WIFI_FAILED;
+    st = in_state(STATE_IDLE, 0);
+    CHECK(!transition_evaluate(st, in, 100, rng).changed, "IDLE stays IDLE in USB mode");
+    st = in_state(STATE_SLEEPING, 0);
+    CHECK(transition_evaluate(st, in, 100, rng).next == STATE_SLEEPING, "SLEEPING never enters WIFI_FAILED in USB mode");
+
+    // WiFi mode is untouched by link_seen.
+    transition_inputs_t wifi = quiet_inputs();
+    wifi.link_seen = true; wifi.wifi = APP_WIFI_OFF;
+    st = in_state(STATE_BOOT, 0);
+    CHECK(transition_evaluate(st, wifi, 100, rng).next == STATE_CONNECTING_WIFI, "WiFi boot still connects");
+}
+
 int main() {
+    test_usb_transport_skips_wifi_states();
     test_reading_policy();
     test_time_and_dice_are_inputs();
     test_requests_are_data();

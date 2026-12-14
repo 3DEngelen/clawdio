@@ -42,6 +42,8 @@ typedef struct {
     bool          first_message_today; // pending first activity of the day (LOVE once)
     bool          swap_requested;      // Displayed account changed since the last pass
     bool          wake_requested;      // touch woke the device since the last pass
+    bool          usb_transport;       // USB mode (#89): no WiFi states are ever entered
+    bool          link_seen;           // USB mode: a valid Status line has arrived since boot
 } transition_inputs_t;
 
 // Random source: returns 32 random bits. A test passes a scripted one.

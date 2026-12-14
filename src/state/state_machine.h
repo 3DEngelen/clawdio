@@ -33,6 +33,10 @@
 //                There is NO global app data any more: the machine's data is private to
 //                state_machine.cpp. Accounts keeps its recursive mutex (accounts.h), taken by the
 //                logic task only.
+//   USB mode (Core2, ticket #89): the transport is an event too (EVENT_TRANSPORT, posted once at
+//   boot). The serial task posts each valid line as an EVENT_STATUS, and the logic task alone
+//   records when the last one was applied; silence for USB_OFFLINE_MS publishes the offline
+//   snapshot (link_freshness.h is the rule). The serial task writes nothing here.
 //   Nothing is a direct cross-task write: the wake request, the link failure and the WiFi
 //   status are events (EVENT_WAKE, EVENT_LINK_FAILURE, EVENT_WIFI), and the messages other tasks
 //   put on the Notification line are EVENT_NOTIFY.

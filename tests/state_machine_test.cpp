@@ -919,7 +919,150 @@ static void test_snapshot_equality_ignores_padding() {
     CHECK(StateMachine::read_snapshot(v) == s0, "an unchanged picture does not bump the sequence");
 }
 
+// ---- USB transport (#89) ----
+
+// The state machine in USB mode: the transport arrives as an event, like everything else.
+static void arrange_usb() {
+    arrange(STATE_BOOT, ACTIVITY_IDLE, 0, 0, APP_WIFI_OFF);
+    StateMachine::post(event_transport(TRANSPORT_USB));
+    HostState::set_tr_echo(true);
+}
+static bool shows_no_data() {
+    char want[16]; snprintf(want, sizeof(want), "#%d", (int)S_HL_NO_DATA);
+    return HostState::focus_on() && strcmp(HostState::focus_text(), want) == 0;
+}
+// A state that must never be entered in USB mode.
+static bool is_wifi_state(app_state_t s) { return s == STATE_CONNECTING_WIFI || s == STATE_WIFI_FAILED || s == STATE_WIFI_SETUP; }
+
+static void test_usb_boot_enters_no_wifi_state() {
+    arrange_usb();
+    for (uint32_t t = 0; t <= 2 * USB_OFFLINE_MS; t += 500) {
+        tick_at(t);
+        CHECK(!is_wifi_state(StateMachine::get_state()), "t=%lu in WiFi state %s", (unsigned long)t, StateMachine::state_name(StateMachine::get_state()));
+    }
+    CHECK(StateMachine::get_state() == STATE_BOOT, "still BOOT: no line ever arrived (%s)", StateMachine::state_name(StateMachine::get_state()));
+    CHECK(HostState::snapshot().wifi == 3, "no WiFi icon in USB mode (hidden marker 3, got %d)", HostState::snapshot().wifi);
+    HostState::set_tr_echo(false);
+}
+
+static void test_usb_live_data_from_the_serial_path() {
+    arrange_usb();
+    tick_at(0);
+    CHECK(!shows_no_data(), "just booted: not offline yet");
+    // The serial task posts the parsed payload exactly like the API task does.
+    StateMachine::post(event_status(payload(42, 17)));
+    tick_at(500);
+    display_view_t v = HostState::snapshot();
+    CHECK(StateMachine::get_state() == STATE_IDLE, "first line ends BOOT (%s)", StateMachine::state_name(StateMachine::get_state()));
+    CHECK(!v.focus && v.has_reading && v.session.known && v.session.used_pct == 42 && v.weekly.used_pct == 17,
+          "live data shown without WiFi");
+    CHECK(v.wifi == 3, "icon stays hidden");
+    HostState::set_tr_echo(false);
+}
+
+static void test_usb_offline_at_and_after_the_threshold() {
+    arrange_usb();
+    tick_at(0);
+    StateMachine::post(event_status(payload(42, 17)));
+    tick_at(1000);                                   // the line is applied at 1000
+    tick_at(1000 + USB_OFFLINE_MS);
+    CHECK(!shows_no_data(), "exactly at the threshold is still live");
+    tick_at(1000 + USB_OFFLINE_MS + 1);
+    CHECK(shows_no_data(), "one ms past the threshold is offline (focus '%s')", HostState::focus_text());
+    HostState::set_tr_echo(false);
+}
+
+static void test_usb_offline_never_draws_unknown_usage_as_zero() {
+    arrange_usb();
+    tick_at(0);
+    // Offline before any reading ever arrived.
+    tick_at(USB_OFFLINE_MS + 1);
+    display_view_t v = HostState::snapshot();
+    CHECK(shows_no_data(), "offline with no data ever");
+    CHECK(!v.session.known && !v.weekly.known, "no reading ever: usage stays Unknown, never 0%% (ADR 0004)");
+    CHECK(v.notification[0] == '\0' && v.detail[0] == '\0', "no stale text on the offline screen");
+    // Offline after a real reading: the old numbers must not be offered either.
+    arrange_usb();
+    tick_at(0);
+    StateMachine::post(event_status(payload(0, 0)));    // a genuine, valid 0%
+    tick_at(500);
+    CHECK(HostState::snapshot().session.known, "a valid 0%% reading is known while live");
+    tick_at(500 + USB_OFFLINE_MS + 1);
+    v = HostState::snapshot();
+    CHECK(shows_no_data() && !v.session.known && !v.weekly.known, "offline hides the old reading: Unknown, not 0%%");
+    HostState::set_tr_echo(false);
+}
+
+static void test_usb_recovers_when_data_resumes() {
+    arrange_usb();
+    tick_at(0);
+    StateMachine::post(event_status(payload(42, 17)));
+    tick_at(500);
+    tick_at(500 + USB_OFFLINE_MS + 1);
+    CHECK(shows_no_data(), "offline");
+    // The next valid line brings the screen back at once (apply_pending, not a 500 ms tick).
+    StateMachine::post(event_status(payload(55, 20)));
+    g_t = T0 + 500 + USB_OFFLINE_MS + 50; HostState::set_millis(g_t);
+    StateMachine::apply_pending(g_t);
+    display_view_t v = HostState::snapshot();
+    CHECK(!shows_no_data() && !v.focus && v.session.known && v.session.used_pct == 55, "recovered with the new data");
+    tick_at(500 + USB_OFFLINE_MS + 550);
+    CHECK(!shows_no_data() && HostState::snapshot().session.used_pct == 55, "and stays live");
+    // A further silence goes offline again, from the new line's time.
+    tick_at(500 + USB_OFFLINE_MS + 50 + USB_OFFLINE_MS);
+    CHECK(!shows_no_data(), "the threshold counts from the latest line");
+    tick_at(500 + USB_OFFLINE_MS + 50 + USB_OFFLINE_MS + 1);
+    CHECK(shows_no_data(), "offline again");
+    HostState::set_tr_echo(false);
+}
+
+static void test_usb_offline_does_not_keep_stale_activity() {
+    arrange_usb();
+    tick_at(0);
+    StateMachine::post(event_status(payload(42, 17, ACTIVITY_THINKING)));
+    tick_at(500);    // BOOT -> IDLE
+    tick_at(1000);   // IDLE follows the activity
+    CHECK(StateMachine::get_state() == STATE_THINKING, "thinking while live (%s)", StateMachine::state_name(StateMachine::get_state()));
+    tick_at(500 + USB_OFFLINE_MS + 1);
+    tick_at(500 + USB_OFFLINE_MS + 3600);
+    CHECK(shows_no_data() && StateMachine::get_state() == STATE_IDLE, "stale THINKING is not kept while offline (%s)", StateMachine::state_name(StateMachine::get_state()));
+    HostState::set_tr_echo(false);
+}
+
+static void test_usb_most_recent_payload_wins() {
+    arrange_usb();
+    tick_at(0);
+    // Both transports can post; there is no priority, the latest one posted is applied.
+    StateMachine::post(event_status(payload(30, 10)));   // e.g. HTTP
+    StateMachine::post(event_status(payload(77, 10)));   // e.g. USB, newer
+    tick_at(500);
+    CHECK(HostState::snapshot().session.used_pct == 77, "the newest payload wins");
+    StateMachine::post(event_status(payload(31, 10)));
+    tick_at(1000);
+    CHECK(HostState::snapshot().session.used_pct == 31, "and again, whichever transport it came from");
+    HostState::set_tr_echo(false);
+}
+
+static void test_wifi_mode_never_goes_offline_on_silence() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);   // WiFi mode (the default)
+    StateMachine::post(event_status(payload(42, 17)));
+    tick_at(0);
+    for (uint32_t t = 500; t <= 10 * USB_OFFLINE_MS; t += 500) tick_at(t);
+    display_view_t v = HostState::snapshot();
+    CHECK(!v.focus && v.session.known && v.session.used_pct == 42 && StateMachine::get_state() == STATE_IDLE,
+          "WiFi mode: silence leaves the screen exactly as before");
+    CHECK(v.wifi == 2, "WiFi icon unchanged in WiFi mode (got %d)", v.wifi);
+}
+
 int main() {
+    test_usb_boot_enters_no_wifi_state();
+    test_usb_live_data_from_the_serial_path();
+    test_usb_offline_at_and_after_the_threshold();
+    test_usb_offline_never_draws_unknown_usage_as_zero();
+    test_usb_recovers_when_data_resumes();
+    test_usb_offline_does_not_keep_stale_activity();
+    test_usb_most_recent_payload_wins();
+    test_wifi_mode_never_goes_offline_on_silence();
     test_link_message_ends_by_itself();
     test_two_notifies_between_ticks();
     test_stale_and_login_messages();

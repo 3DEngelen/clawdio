@@ -70,6 +70,12 @@
 
 // --- USB serial receiver (Core2; the C3 keeps it off) ---
 #define SERIAL_POLL_MS       20     // how often the serial task drains the port
+// USB mode (#89): no valid Status line for this long shows the offline message instead of stale
+// data (the pure rule is state/link_freshness.h). The Daemon sends on every poll and re-sends at
+// a 5 s heartbeat (daemon/serial_sender.py HEARTBEAT_S), so 15 s is three missed heartbeats: long
+// enough that one dropped line never flickers the screen, short enough that an unplugged cable
+// is noticed at once. Change it together with that heartbeat.
+#define USB_OFFLINE_MS       15000
 
 // --- WiFi ---
 #define WIFI_RETRY_DELAY_MS  10000  // Retry WiFi connection every 10s

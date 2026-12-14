@@ -79,6 +79,7 @@ I18N_LANG_BEGIN(en)
     STR(HL_SETUP_WIFI, "SETUP WIFI")
     STR(HL_OFFLINE, "OFFLINE")
     STR(HL_API_ERROR, "API ERROR")
+    STR(HL_NO_DATA, "NO DATA")   // USB mode: no valid line from the Daemon for USB_OFFLINE_MS
 
     // --- WiFi setup portal (served to the phone browser) ---
     STR(P_TITLE, "Setup WiFi")
@@ -95,4 +96,7 @@ I18N_LANG_BEGIN(en)
     STR(P_SAVED_PRE, "ClawdIO will restart and try connecting to ")
     STR(P_SAVED_POST, ".")
     STR(P_SAVED_CLOSE, "You can close this page.")
+    STR(P_USB_BTN, "Use USB instead (no WiFi)")
+    STR(P_USB_SAVED_TITLE, "USB mode saved!")
+    STR(P_USB_SAVED_BODY, "ClawdIO will restart and wait for the Daemon on the USB cable. You can close this page.")
 I18N_LANG_END(en)
