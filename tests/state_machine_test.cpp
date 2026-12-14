@@ -21,6 +21,8 @@ static const uint32_t T0 = 1000000;   // arbitrary clock origin, state entered h
 static void arrange(app_state_t s, activity_t act, int pct, uint32_t in_ms,
                     wifi_status_t wifi = APP_WIFI_CONNECTED, activity_t hidden = ACTIVITY_IDLE) {
     HostState::set_random(1);                       // no micro-interaction, no COOL dice
+    HostState::reset_accounts();                    // boot: one account, account 1 displayed (ADR 0003)
+    StateMachine::inbox().clear();
     HostState::set_hidden_activity(hidden);
     HostState::set_millis(T0);
     StateMachine::exit_debug_override();
@@ -514,6 +516,165 @@ static void test_error_to_activity_and_focus() {
     CHECK(g_app_data.activity == ACTIVITY_ERROR && g_app_data.tokens.valid, "no message: only the activity");
 }
 
+// ---- Events (#81): scenarios are lists of events posted from "other tasks" and applied by tick ----
+
+// A Status payload as the parser would hand it over: Account 1's readings.
+static status_payload_t payload(uint8_t s, uint8_t w, activity_t act = ACTIVITY_IDLE, const char *err = nullptr) {
+    status_payload_t p;
+    memset(&p, 0, sizeof(p));
+    status_account_t &a = p.account[0];
+    a.has_s = true; a.s = s; a.has_w = true; a.w = w; a.has_ok = true; a.ok = true; a.act = act;
+    if (err) { a.has_err = true; strncpy(a.err, err, sizeof(a.err) - 1); }
+    return p;
+}
+// Two Accounts: the second one's readings and Activity.
+static status_payload_t payload2(status_payload_t p, uint8_t s2, activity_t act2 = ACTIVITY_IDLE) {
+    p.has_a2 = true;
+    status_account_t &b = p.account[1];
+    b.has_s = true; b.s = s2; b.has_w = true; b.w = 10; b.has_ok = true; b.ok = true; b.act = act2;
+    return p;
+}
+static uint32_t g_t = 0;
+static bool tick_at(uint32_t dt) { g_t = T0 + dt; HostState::set_millis(g_t); return StateMachine::tick(g_t); }
+
+static void test_post_is_applied_only_by_tick() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload(85, 10)));
+    StateMachine::post(event_swipe(SWIPE_LEFT));
+    StateMachine::post(event_debug_state(STATE_COOL));
+    CHECK(g_app_data.tokens.session_pct == 10 && StateMachine::get_state() == STATE_IDLE && !StateMachine::is_debug_override(),
+          "post changes no state, no shared data");
+    tick_at(0);
+    CHECK(g_app_data.tokens.session_pct == 85, "tick applies the payload");
+    CHECK(HostState::inbox_lock_depth() == 0 && HostState::inbox_lock_max_depth() == 1, "inbox lock taken and released in pairs");
+}
+
+static void test_status_event_drives_the_machine() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload(85, 10)));
+    tick_at(500);
+    CHECK(StateMachine::get_state() == STATE_SAD && g_app_data.tokens.valid && g_app_data.last_api_update_ms == g_t,
+          "85%% -> SAD, bound and stamped (state %s)", StateMachine::state_name(StateMachine::get_state()));
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload(10, 10, ACTIVITY_THINKING)));
+    tick_at(500);
+    CHECK(StateMachine::get_state() == STATE_THINKING, "activity from the payload -> THINKING");
+    // Latest wins: three payloads between ticks act as the last one.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload(85, 10)));
+    StateMachine::post(event_status(payload(97, 10)));
+    StateMachine::post(event_status(payload(10, 10)));
+    tick_at(500);
+    CHECK(g_app_data.tokens.session_pct == 10 && StateMachine::get_state() == STATE_IDLE, "coalesced payloads: the newest wins");
+}
+
+static void test_unknown_fields_keep_their_value() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload(40, 25)));
+    tick_at(500);
+    status_payload_t empty; memset(&empty, 0, sizeof(empty));
+    empty.account[0].has_ok = true; empty.account[0].ok = true;     // no readings at all
+    StateMachine::post(event_status(empty));
+    tick_at(1000);
+    CHECK(g_app_data.tokens.session_pct == 40 && g_app_data.tokens.weekly_pct == 25, "absent fields keep their last value");
+}
+
+static void test_swipe_changes_displayed_account() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    CHECK(Accounts::displayed() == 0, "boot shows account 1 (ADR 0003)");
+    StateMachine::post(event_status(payload2(payload(10, 10), 85, ACTIVITY_THINKING)));
+    tick_at(500);
+    // The Displayed account decides the Mascot; the other one only shows in the header (ADR 0003).
+    CHECK(Accounts::displayed() == 0 && g_app_data.tokens.session_pct == 10 && StateMachine::get_state() == STATE_IDLE,
+          "account 1 displayed: its usage and Activity");
+    StateMachine::post(event_swipe(SWIPE_LEFT));
+    tick_at(1000);
+    CHECK(Accounts::displayed() == 1 && g_app_data.tokens.session_pct == 85, "a swipe switches the Displayed account");
+    CHECK(StateMachine::get_state() == STATE_THINKING, "and the Mascot follows it (%s)", StateMachine::state_name(StateMachine::get_state()));
+    StateMachine::post(event_swipe(SWIPE_RIGHT));
+    tick_at(1500);
+    CHECK(Accounts::displayed() == 0 && g_app_data.tokens.session_pct == 10, "swiping back shows account 1");
+    // One Account: nothing to switch to.
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload(10, 10)));
+    tick_at(500);
+    StateMachine::post(event_swipe(SWIPE_LEFT));
+    tick_at(1000);
+    CHECK(Accounts::displayed() == 0, "a swipe with one Account changes nothing");
+}
+
+static void test_swipe_clears_problem_screen_of_the_other_account() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload2(payload(10, 10, ACTIVITY_IDLE, "no_token"), 20)));
+    tick_at(500);
+    CHECK(StateMachine::get_state() == STATE_LOGIN_REQUIRED, "account 1 logged out -> Login required");
+    StateMachine::post(event_swipe(SWIPE_LEFT));
+    tick_at(1000);
+    CHECK(StateMachine::get_state() == STATE_IDLE && g_app_data.tokens.session_pct == 20, "swiping off a per-account problem screen re-evaluates at once");
+}
+
+static void test_swipe_never_dropped_while_payloads_arrive() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload2(payload(10, 10), 60)));
+    tick_at(500);
+    StateMachine::post(event_swipe(SWIPE_LEFT));
+    for (int i = 0; i < 200; i++) StateMachine::post(event_status(payload2(payload((uint8_t)(10 + i % 5), 10), 60)));
+    tick_at(1000);
+    CHECK(Accounts::displayed() == 1 && StateMachine::inbox().dropped_swipes() == 0, "the swipe is applied after a flood of payloads");
+}
+
+static void test_swipe_overflow_rule_through_the_machine() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload2(payload(10, 10), 60)));
+    tick_at(500);
+    // SWIPE_CAPACITY + 1 swipes before a tick: the newest is rejected, the 8 oldest are applied (even -> back on account 1).
+    for (unsigned i = 0; i < Inbox::SWIPE_CAPACITY + 1; i++) StateMachine::post(event_swipe(SWIPE_LEFT));
+    tick_at(1000);
+    CHECK(StateMachine::inbox().dropped_swipes() == 1 && Accounts::displayed() == 0, "overflow: newest swipe rejected and counted (displayed %u)", (unsigned)Accounts::displayed());
+}
+
+static void test_debug_override_is_an_event() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_debug_state(STATE_SAD));
+    tick_at(500);
+    CHECK(StateMachine::is_debug_override() && StateMachine::get_state() == STATE_SAD && HostState::focus_on && HostState::focus_text[0] == '\0',
+          "the override applies on tick: just the mascot");
+    StateMachine::post(event_status(payload(10, 10, ACTIVITY_THINKING)));
+    tick_at(1000);
+    CHECK(StateMachine::get_state() == STATE_SAD && g_app_data.activity == ACTIVITY_THINKING, "payloads still apply while the machine is frozen");
+    StateMachine::post(event_debug_auto());
+    tick_at(1500);
+    CHECK(!StateMachine::is_debug_override(), "auto hands control back");
+    // Re-selecting the state already on screen still engages the debug look.
+    arrange(STATE_SAD, ACTIVITY_IDLE, 90, 0);
+    StateMachine::post(event_debug_state(STATE_SAD));
+    tick_at(500);
+    CHECK(StateMachine::is_debug_override() && HostState::focus_on, "forcing the current state engages debug");
+}
+
+static void test_celebration_from_events() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload(10, 60)));
+    tick_at(500);
+    CHECK(StateMachine::get_state() == STATE_IDLE, "ordinary payload: no Celebration");
+    StateMachine::post(event_status(payload(10, 5)));              // Weekly window reset
+    tick_at(1000);
+    CHECK(StateMachine::get_state() == STATE_CELEBRATION, "a reset celebrates (%s)", StateMachine::state_name(StateMachine::get_state()));
+    tick_at(6500);                                                  // CELEBRATION -> HAPPY
+    for (int i = 0; i < 3; i++) {
+        StateMachine::post(event_status(payload(10, 5)));
+        tick_at(7000 + 500 * i);
+        CHECK(StateMachine::get_state() != STATE_CELEBRATION, "no second Celebration for the same reset");
+    }
+}
+
+static void test_error_code_from_events() {
+    arrange(STATE_IDLE, ACTIVITY_IDLE, 10, 0);
+    StateMachine::post(event_status(payload(10, 10, ACTIVITY_IDLE, "rate_limit")));
+    tick_at(500);
+    CHECK(StateMachine::get_state() == STATE_RATE_LIMITED && strcmp(HostState::focus_text, "text") == 0, "rate_limit code -> Rate limited");
+}
+
 int main() {
     test_celebration_once_per_reset();
     test_error_to_activity_and_focus();
@@ -528,6 +689,16 @@ int main() {
     test_debug_override();
     test_enter_actions();
     test_chrome();
+    test_post_is_applied_only_by_tick();
+    test_status_event_drives_the_machine();
+    test_unknown_fields_keep_their_value();
+    test_swipe_changes_displayed_account();
+    test_swipe_clears_problem_screen_of_the_other_account();
+    test_swipe_never_dropped_while_payloads_arrive();
+    test_swipe_overflow_rule_through_the_machine();
+    test_debug_override_is_an_event();
+    test_celebration_from_events();
+    test_error_code_from_events();
     printf("state_machine_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

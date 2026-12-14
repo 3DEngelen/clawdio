@@ -80,7 +80,9 @@ typedef struct {
     uint8_t  critical_pct;      // 'tcp': >= this -> ENDING/OVERLOADED
 } token_data_t;
 
-// --- Shared App Data (protected by mutex) ---
+// --- Shared App Data ---
+// NOT protected by a mutex. Written only by the logic task (state_machine.h has the
+// threading rules and the known exceptions); other tasks post events and may read.
 typedef struct {
     app_state_t   current_state;
     app_state_t   previous_state;

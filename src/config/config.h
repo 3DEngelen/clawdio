@@ -31,6 +31,7 @@
 
 // --- State Machine Timing ---
 #define LOGIC_TICK_MS      500   // State evaluation interval
+#define INBOX_POLL_MS       50   // Logic task drains the inbox this often between evaluations
 #define IDLE_TIMEOUT_MS    300000  // 5 minutes → yawning → sleeping
 // Just past one ANIM_YAWNING cycle (8*140=1120ms) plus room for the queued
 // ANIM_SURPRISED (8*100=800ms) on the wake path — was 5000ms, which left the

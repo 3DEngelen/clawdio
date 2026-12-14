@@ -106,10 +106,18 @@ state_transition_test() {
     tests/state_transition_test.cpp src/state/state_transition.cpp -o "$OUT/state_transition_test" &&
     "$OUT/state_transition_test"
 }
+# The inbox alone: plain counting lock, no Arduino shim, no FreeRTOS (the lock seam).
+inbox_test() {
+  "$CXX" -std=c++17 -Wall -Wextra -I src/state tests/inbox_test.cpp src/state/inbox.cpp -o "$OUT/inbox_test" &&
+    "$OUT/inbox_test"
+}
+# The shell links the real Accounts (freertos shim in tests/host/shim/freertos) and the real
+# inbox; only the engines and the inbox's lock are stand-ins (tests/host/state_stubs.cpp).
 state_machine_test() {
-  "$CXX" -std=c++17 -Wall -I tests/host/shim -I tests/host -I src/boards/core2 -I assets/generated/core2 -I src/state \
+  "$CXX" -std=c++17 -Wall -I tests/host/shim -I tests/host -I src/boards/core2 -I assets/generated/core2 -I src/state -I src/display \
     -DCLAWDIO_LANG_PT tests/state_machine_test.cpp tests/host/state_stubs.cpp \
-    src/state/state_machine.cpp src/state/state_transition.cpp src/state/app_state.cpp -o "$OUT/state_machine_test" &&
+    src/state/state_machine.cpp src/state/state_transition.cpp src/state/app_state.cpp \
+    src/state/accounts.cpp src/state/inbox.cpp -o "$OUT/state_machine_test" &&
     "$OUT/state_machine_test"
 }
 
@@ -140,8 +148,10 @@ firmware_dialect_compile() {
     tu="$OUT/dialect_${board}_state_transition.cpp"
     printf '#include "state_transition.h"\n' > "$tu"
     "$CXX" "${flags[@]}" -I src/state "$tu" -o "$tu.o" || { echo "gnu++11 failed: $board state_transition.h"; rc=1; }
+    # The inbox (the firmware lock glue, inbox_lock_freertos.cpp, needs the real FreeRTOS: CI only).
+    "$CXX" "${flags[@]}" -I src/state src/state/inbox.cpp -o "$OUT/dialect_${board}_inbox.o" || { echo "gnu++11 failed: $board inbox.cpp"; rc=1; }
     # Headers the API client now includes for the policy it no longer owns (#80).
-    for h in state_machine accounts; do
+    for h in state_machine accounts inbox inbox_lock; do
       tu="$OUT/dialect_${board}_$h.cpp"
       printf '#include "%s.h"\n' "$h" > "$tu"
       "$CXX" "${flags[@]}" -I src/state "$tu" -o "$tu.o" || { echo "gnu++11 failed: $board $h.h"; rc=1; }
@@ -166,6 +176,7 @@ step html_escape_test host_test html_escape_test src/utils
 step i18n_core_test host_test i18n_core_test src/i18n
 step status_payload_test status_payload_test
 step state_transition_test state_transition_test
+step inbox_test inbox_test
 step state_machine_test state_machine_test
 step firmware_dialect_compile firmware_dialect_compile
 step display_baseline_c3 display_baseline_test c3
