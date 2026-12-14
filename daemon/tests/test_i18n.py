@@ -144,6 +144,14 @@ def test_existing_install_with_a_stored_language_keeps_it_for_the_device(fake_se
     assert settings.get_device_language() == "pt"
 
 
+def test_existing_install_with_a_stored_english_moves_to_the_devices_own_setting(fake_settings):
+    # English was what the old Daemon always sent, so a stored "en" can't be told
+    # from "never chose": it must not keep overwriting the Setup portal's language.
+    fake_settings.values["language"] = "en"
+    assert settings.get_device_language() is None
+    assert fake_settings.values["device_language"] == settings.DEVICE_OWN_LANGUAGE
+
+
 def test_choosing_the_devices_own_setting_beats_the_old_stored_language(fake_settings):
     fake_settings.values["language"] = "pt"
     settings.set_device_language(None)
