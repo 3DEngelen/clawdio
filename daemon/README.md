@@ -39,6 +39,17 @@ uv run python cli.py
 
 The CLI has the same three modes as ClawdIO Desktop (Automatic, Gallery, Custom), navigable from a terminal menu.
 
+### USB serial (no network)
+
+Core2 only. When the Device cannot reach the Daemon over WiFi, the Daemon can push the same Status payload over USB (`serial_sender.py`): one JSON line, `\n`-terminated, on every change plus a 5 s heartbeat. It runs alongside the HTTP server and discovery.
+
+```
+uv run python cli.py --usb                 # auto-detect the Core2 (CH9102, VID 0x1A86 / PID 0x55D4)
+uv run python cli.py --usb-port COM7       # explicit port; overrides detection
+```
+
+The port is opened with DTR/RTS low so the board is not reset, and re-opened with a short backoff after an unplug. Device lines starting with `#` are firmware logs and are ignored. Windows needs the WCH CH9102 driver, and company endpoint policy must allow a CH9102 USB serial device.
+
 ---
 
 ## Development setup
