@@ -60,18 +60,11 @@ namespace DisplayEngine {
     // Neither ever toggles or swaps — callers just feed raw telemetry here.
     void update_tokens(const token_data_t &tokens);
 
-    // Low-level setters below — used internally by update_tokens(), and
-    // for pushing values that aren't tied to session/weekly token data
-    // (e.g. the "0%" placeholder shown before the first API response).
+    // Low-level setter below: used internally by update_tokens(), and for pushing a
+    // gauge value that is not tied to session/weekly token data.
 
     // Update gauge value (0.0 - 1.0)
     void update_gauge(float percentage);
-
-    // Update percentage text
-    void update_percentage_text(const char* text);
-
-    // Update timer text (e.g., "4h 12m")
-    void update_timer_text(const char *text);
 
     // Update WiFi status icon
     void update_wifi_icon(uint8_t status);  // 0=off, 1=connecting, 2=connected

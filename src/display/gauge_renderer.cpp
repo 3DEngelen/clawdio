@@ -25,17 +25,12 @@ void GaugeRenderer::init() {
     LOG_DISP("Gauge renderer initialized");
 }
 
-uint16_t GaugeRenderer::get_color(float percentage) {
-    // Same thresholds as _render_percentage()'s number color and the
-    // SAD/LOW_TOKENS state transitions, so arc/number/mascot mood agree.
-    if (percentage >= (g_app_data.tokens.low_pct / 100.0f)) return COLOR_GAUGE_RED;
-    if (percentage >= (g_app_data.tokens.warning_pct / 100.0f)) return COLOR_GAUGE_YELLOW;
-    if (_current_mode == GaugeRenderer::GAUGE_MODE_CYBERPUNK) {
-        // Solid cyan for cool state
-        return 0x07FF; // Cyan
+uint16_t GaugeRenderer::level_color(usage_level_t level) {
+    switch (level) {
+        case USAGE_LOW:  return COLOR_GAUGE_RED;
+        case USAGE_WARN: return COLOR_GAUGE_YELLOW;
+        default:         return COLOR_GAUGE_GREEN;
     }
-
-    return COLOR_GAUGE_GREEN;
 }
 
 void GaugeRenderer::set_mode(GaugeRenderer::gauge_mode_t mode) {
@@ -55,7 +50,7 @@ bool GaugeRenderer::tick() {
     return false;
 }
 
-void GaugeRenderer::render(const GaugeSpec &spec, float percentage) {
+void GaugeRenderer::render(const GaugeSpec &spec, float percentage, usage_level_t level) {
     if (_current_mode == GAUGE_MODE_OFF) return;
     const gauge_mode_t mode = spec.animated ? _current_mode : GAUGE_MODE_NORMAL;
     const float arc_start = spec.start_deg;
@@ -67,18 +62,14 @@ void GaugeRenderer::render(const GaugeSpec &spec, float percentage) {
     // Default normal values
     float fill_start = arc_start;
     float fill_end = arc_start + (arc_sweep * percentage);
-    uint16_t fill_color = get_color(percentage);
+    uint16_t fill_color = level_color(level);
 #if HAS_HERO_LAYOUT
-    if (spec.fill_is_remaining) {
-        // A fill showing what is left is coloured by what is used.
-        switch (usage_level(usage_used_from_fill(percentage, true),
-                            g_app_data.tokens.warning_pct, g_app_data.tokens.low_pct)) {
-            case USAGE_LOW:  fill_color = COLOR_GAUGE_RED;    break;
-            case USAGE_WARN: fill_color = COLOR_GAUGE_YELLOW; break;
-            default:         fill_color = COLOR_GAUGE_GREEN;  break;
-        }
-    }
+    const bool level_only = spec.fill_is_remaining;   // a fill showing what is left is coloured by what is used
+#else
+    const bool level_only = false;
 #endif
+    // Solid cyan for the cool state in the cyberpunk look.
+    if (level == USAGE_OK && !level_only && _current_mode == GaugeRenderer::GAUGE_MODE_CYBERPUNK) fill_color = 0x07FF;
 
     // Override for dynamic modes
     if (mode == GAUGE_MODE_LOADING) {

@@ -37,19 +37,24 @@ static volatile bool _sprite_ready = false;
 
 // --- Cached UI state ---
 static float    _gauge_pct = 0.0f;
-static char     _pct_text[16] = "0%";
-static char     _timer_text[32] = "";
+// Session window usage as numbers; layouts format them (usage_view.h), nothing parses text back.
+static int      _session_used = 0;                  // share USED, 0..100
+static usage_level_t _session_level = USAGE_OK;     // Threshold level, computed once in update_tokens()
+// The level the gauge arc is drawn in: always _session_level after update_tokens(). Before the
+// first reading the hero gauge is empty (0% left), which has always drawn as 100% used = red
+// while the number placeholder reads green; kept as is, the baseline renders must not change.
+static usage_level_t _gauge_level = HAS_HERO_LAYOUT ? USAGE_LOW : USAGE_OK;
+static bool     _stale = false;                     // readings are old but reused
+static uint32_t _session_reset_min = 0;             // 0 = "--"
+static bool     _reset_known = false;               // false until the first reading: no countdown drawn
 static char     _notification_text[32] = "";
 static uint8_t  _wifi_status = 0;
 
 // 7-day weekly usage badge — always-on secondary readout, never toggled.
-#if !HAS_HERO_LAYOUT
-static char     _weekly_badge_text[16] = "7D 0%";
-#endif
 static uint8_t  _weekly_pct_cached = 0;
+static usage_level_t _weekly_level = USAGE_OK;
 #if HAS_HERO_LAYOUT
 static uint32_t _weekly_reset_min = 0;
-static bool     _weekly_stale = false;
 #endif
 
 // Backlight control
@@ -141,7 +146,7 @@ static GaugeRenderer::GaugeSpec _session_spec() {
 
 static void _render_gauge() {
     if (_focus_mode) return;
-    GaugeRenderer::render(_session_spec(), _gauge_pct);
+    GaugeRenderer::render(_session_spec(), _gauge_pct, _gauge_level);
 }
 
 static void _render_mascot() {
@@ -165,14 +170,6 @@ static void _render_mascot() {
 // Hero layout: percentages and bars show what is LEFT; colours follow what is
 // USED (see usage_view.h). Texts are positioned per case: one account (full
 // screen) or with the header strip (weekly limit moves into the right column).
-static uint16_t _usage_color(int used_pct) {
-    switch (usage_level(used_pct, g_app_data.tokens.warning_pct, g_app_data.tokens.low_pct)) {
-        case USAGE_LOW:  return COLOR_GAUGE_RED;
-        case USAGE_WARN: return COLOR_GAUGE_YELLOW;
-        default:         return COLOR_GAUGE_GREEN;
-    }
-}
-
 // Draw text with its right edge at x (the font renderer only left-aligns or centres).
 static void _draw_right(int16_t x, int16_t y, const char *s, uint16_t color, uint8_t scale) {
     TextRenderer::draw_string(x - (int16_t)TextRenderer::string_width(s, scale), y, s, color, false, scale);
@@ -186,14 +183,11 @@ static void _render_percentage() {
                                HERO_PCT_CLEAR_W, HERO_PCT_CLEAR_H);
     if (!_usage_visible) return;
 
-    // _pct_text holds the USED share ("~" prefix when stale).
-    const bool stale = _pct_text[0] == '~';
-    const int used = atoi(stale ? _pct_text + 1 : _pct_text);
     char buf[16];
-    snprintf(buf, sizeof(buf), "%s%d%%", stale ? "~" : "", usage_remaining_pct(used));
+    usage_format_pct(buf, sizeof(buf), usage_remaining_pct(_session_used), _stale);
     uint8_t scale = 4;
     while (scale > 1 && TextRenderer::string_width(buf, scale) > HERO_PCT_MAX_W) scale--;
-    TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.pct_y, buf, _usage_color(used), true, scale);
+    TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.pct_y, buf, GaugeRenderer::level_color(_session_level), true, scale);
     TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.left_y, I18n::tr(S_LEFT), COLOR_TEXT_PRIMARY, true, 2);
 }
 
@@ -202,9 +196,11 @@ static void _render_timer() {
     const hero_layout_t &h = _hero();
     TextRenderer::clear_region(HERO_TIMER_CLEAR_X, h.timer_clear_y, HERO_TIMER_CLEAR_W, h.timer_clear_h);
     TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.label_y, I18n::tr(S_SESSION_5H), COLOR_TEXT_SECONDARY, true, 1);
-    if (_timer_text[0] == '\0') return;
+    if (!_reset_known) return;
+    char when[24];
+    usage_format_reset(when, sizeof(when), _session_reset_min);
     char full_text[64];
-    snprintf(full_text, sizeof(full_text), "%s %s", I18n::tr(S_RESET_IN), _timer_text);
+    snprintf(full_text, sizeof(full_text), "%s %s", I18n::tr(S_RESET_IN), when);
     TextRenderer::draw_string(GAUGE_SESSION_CENTER_X, h.reset_y, full_text, COLOR_TEXT_PRIMARY, true, 2);
 }
 
@@ -214,10 +210,11 @@ static void _render_weekly_badge() {
     const hero_layout_t &h = _hero();
     TextRenderer::clear_region(h.week_clear_x, h.week_clear_y, h.week_clear_w, h.week_clear_h);
 
-    const uint16_t color = _usage_color(_weekly_pct_cached);
+    const uint16_t color = GaugeRenderer::level_color(_weekly_level);
     const int remaining = usage_remaining_pct(_weekly_pct_cached);
-    char text[48];
-    snprintf(text, sizeof(text), "%s %s%d%% %s", I18n::tr(S_WEEK), _weekly_stale ? "~" : "", remaining, I18n::tr(S_LEFT));
+    char pct[16], text[48];
+    usage_format_pct(pct, sizeof(pct), remaining, _stale);
+    snprintf(text, sizeof(text), "%s %s %s", I18n::tr(S_WEEK), pct, I18n::tr(S_LEFT));
     TextRenderer::draw_string(h.week_label_x, h.week_label_y, text, color, false, h.week_label_scale);
 
     char when[24];
@@ -241,28 +238,28 @@ static void _render_percentage() {
 
     TextRenderer::draw_string(TEXT_CENTER_X, USAGE_TEXT_Y + _content_dy, "5H USAGE", COLOR_TEXT_DIM, true, 1);
 
-    // Choose color based on percentage string (very basic parsing)
-    // Same thresholds as GaugeRenderer::get_color() and the SAD/LOW_TOKENS
-    // state transitions, so the number, the arc, and the mascot's mood agree.
-    uint16_t color = COLOR_GAUGE_GREEN;
-    int val = atoi(_pct_text[0] == '~' ? _pct_text + 1 : _pct_text);
-    if (val >= g_app_data.tokens.low_pct) color = COLOR_GAUGE_RED;
-    else if (val >= g_app_data.tokens.warning_pct) color = COLOR_GAUGE_YELLOW;
-    
+    // The level is the same one the arc uses (computed once in update_tokens()), so the
+    // number, the arc and the mascot's mood agree.
+    const uint16_t color = GaugeRenderer::level_color(_session_level);
+
     // Draw text
-    TextRenderer::draw_string(TEXT_CENTER_X, PCT_TEXT_Y + _content_dy, _pct_text, color, true, 4);
+    char pct[16];
+    usage_format_pct(pct, sizeof(pct), _session_used, _stale);
+    TextRenderer::draw_string(TEXT_CENTER_X, PCT_TEXT_Y + _content_dy, pct, color, true, 4);
 
     // Draw Used
     TextRenderer::draw_string(TEXT_CENTER_X, USED_TEXT_Y + _content_dy, I18n::tr(S_USED), COLOR_TEXT_PRIMARY, true, 1);
 }
 
 static void _render_timer() {
-    if (_focus_mode || _timer_text[0] == '\0') return;
+    if (_focus_mode || !_reset_known) return;
     
     TextRenderer::clear_region(TEXT_CENTER_X - TIMER_CLEAR_W / 2, TIMER_TEXT_Y + _content_dy, TIMER_CLEAR_W, 10);
 
     char full_text[64];
-    snprintf(full_text, sizeof(full_text), "Reset: %s", _timer_text);
+    char when[24];
+    usage_format_reset(when, sizeof(when), _session_reset_min);
+    snprintf(full_text, sizeof(full_text), "Reset: %s", when);
     TextRenderer::draw_string(TEXT_CENTER_X, TIMER_TEXT_Y + _content_dy, full_text, COLOR_TEXT_PRIMARY, true, 1);
 }
 
@@ -271,13 +268,14 @@ static void _render_weekly_badge() {
 
     TextRenderer::clear_region(WEEKLY_BADGE_X - 45, WEEKLY_BADGE_Y, 90, 9);
 
-    // Same thresholds as _render_percentage()/GaugeRenderer::get_color(), kept
-    // at scale 1 with a dim base color so it never competes with the primary number.
-    uint16_t color = COLOR_TEXT_DIM;
-    if (_weekly_pct_cached >= g_app_data.tokens.low_pct) color = COLOR_GAUGE_RED;
-    else if (_weekly_pct_cached >= g_app_data.tokens.warning_pct) color = COLOR_GAUGE_YELLOW;
+    // Same level as the primary number, kept at scale 1 with a dim base color so it
+    // never competes with it.
+    const uint16_t color = _weekly_level == USAGE_OK ? COLOR_TEXT_DIM : GaugeRenderer::level_color(_weekly_level);
 
-    TextRenderer::draw_string(WEEKLY_BADGE_X, WEEKLY_BADGE_Y, _weekly_badge_text, color, true, 1);
+    char pct[16], text[24];
+    usage_format_pct(pct, sizeof(pct), _weekly_pct_cached, false);
+    snprintf(text, sizeof(text), "7D %s", pct);
+    TextRenderer::draw_string(WEEKLY_BADGE_X, WEEKLY_BADGE_Y, text, color, true, 1);
 }
 
 #endif
@@ -643,64 +641,48 @@ void DisplayEngine::update_tokens(const token_data_t &tokens) {
     update_gauge(tokens.session_pct / 100.0f);
 #endif
 
-    char pct_buf[16];
-    if (tokens.stale) {
-        snprintf(pct_buf, sizeof(pct_buf), "~%d%%", tokens.session_pct);
-    } else {
-        snprintf(pct_buf, sizeof(pct_buf), "%d%%", tokens.session_pct);
+    const usage_level_t session_level = usage_level(tokens.session_pct, tokens.warning_pct, tokens.low_pct);
+    const usage_level_t weekly_level  = usage_level(tokens.weekly_pct,  tokens.warning_pct, tokens.low_pct);
+    _session_level = session_level;
+    if (session_level != _gauge_level) {
+        _gauge_level = session_level;
+        mark_dirty(LAYER_GAUGE);
     }
-    update_percentage_text(pct_buf);
 
-    char timer_buf[32];
-    if (tokens.session_reset_min == 0) {
-        snprintf(timer_buf, sizeof(timer_buf), "--");
-    } else {
-        // Session reset is always <=5h, so no multi-day formatting is needed here.
-        snprintf(timer_buf, sizeof(timer_buf), "%luh %02lum", tokens.session_reset_min / 60, tokens.session_reset_min % 60);
+    if (tokens.session_pct != _session_used || tokens.stale != _stale) {
+        _session_used = tokens.session_pct;
+        mark_dirty(LAYER_PERCENTAGE);
     }
-    update_timer_text(timer_buf);
+
+    if (!_reset_known || tokens.session_reset_min != _session_reset_min) {
+        _reset_known = true;
+        _session_reset_min = tokens.session_reset_min;
+        mark_dirty(LAYER_TIMER);
+    }
 
 #if HAS_HERO_LAYOUT
     // The weekly bar shows the percentage, the stale mark and the reset time.
-    if (tokens.weekly_pct != _weekly_pct_cached || tokens.stale != _weekly_stale ||
-        tokens.weekly_reset_min != _weekly_reset_min) {
+    if (tokens.weekly_pct != _weekly_pct_cached || tokens.stale != _stale ||
+        tokens.weekly_reset_min != _weekly_reset_min || weekly_level != _weekly_level) {
         _weekly_pct_cached = tokens.weekly_pct;
-        _weekly_stale = tokens.stale;
         _weekly_reset_min = tokens.weekly_reset_min;
+        _weekly_level = weekly_level;
         mark_dirty(LAYER_WEEKLY_BADGE);
     }
 #else
-    char weekly_buf[16];
-    snprintf(weekly_buf, sizeof(weekly_buf), "7D %u%%", (unsigned)tokens.weekly_pct);
-    if (strcmp(_weekly_badge_text, weekly_buf) != 0) {
-        strncpy(_weekly_badge_text, weekly_buf, sizeof(_weekly_badge_text) - 1);
-        _weekly_badge_text[sizeof(_weekly_badge_text) - 1] = '\0';
+    if (tokens.weekly_pct != _weekly_pct_cached || weekly_level != _weekly_level) {
         _weekly_pct_cached = tokens.weekly_pct;
+        _weekly_level = weekly_level;
         mark_dirty(LAYER_WEEKLY_BADGE);
     }
 #endif
+    _stale = tokens.stale;
 }
 
 void DisplayEngine::update_gauge(float percentage) {
     if (percentage != _gauge_pct) {
         _gauge_pct = percentage;
         mark_dirty(LAYER_GAUGE);
-    }
-}
-
-void DisplayEngine::update_percentage_text(const char* text) {
-    if (strcmp(_pct_text, text) != 0) {
-        strncpy(_pct_text, text, sizeof(_pct_text) - 1);
-        _pct_text[sizeof(_pct_text) - 1] = '\0';
-        mark_dirty(LAYER_PERCENTAGE);
-    }
-}
-
-void DisplayEngine::update_timer_text(const char *text) {
-    if (strcmp(_timer_text, text) != 0) {
-        strncpy(_timer_text, text, sizeof(_timer_text) - 1);
-        _timer_text[sizeof(_timer_text) - 1] = '\0';
-        mark_dirty(LAYER_TIMER);
     }
 }
 

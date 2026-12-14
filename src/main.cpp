@@ -48,7 +48,6 @@ void setup() {
     // Set initial UI state
     DisplayEngine::update_notification(I18n::tr(S_CONNECTING_SHORT));
     DisplayEngine::update_gauge(0.0f);
-    DisplayEngine::update_percentage_text("0%");
     DisplayEngine::update_wifi_icon(0);
     
     LOG_MAIN("Free heap after display: %d bytes", ESP.getFreeHeap());

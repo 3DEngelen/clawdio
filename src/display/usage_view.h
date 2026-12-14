@@ -42,3 +42,9 @@ inline void usage_format_reset(char *out, size_t cap, uint32_t minutes) {
     else if (minutes >= 1440) snprintf(out, cap, "%lud %luh", (unsigned long)(minutes / 1440), (unsigned long)((minutes % 1440) / 60));
     else snprintf(out, cap, "%luh %02lum", (unsigned long)(minutes / 60), (unsigned long)(minutes % 60));
 }
+
+// "42%", or "~42%" when the reading is stale (old but reused). Clamped to 0..100.
+inline void usage_format_pct(char *out, size_t cap, int pct, bool stale) {
+    if (cap == 0) return;
+    snprintf(out, cap, "%s%d%%", stale ? "~" : "", usage_clamp_pct(pct));
+}

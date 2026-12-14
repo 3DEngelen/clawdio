@@ -51,6 +51,13 @@ int main() {
     usage_format_reset(b, sizeof(b), 10000);  CHECK(strcmp(b, "6d 22h") == 0);
     usage_format_reset(b, 4, 10000);          CHECK(strcmp(b, "6d ") == 0);   // small buffer truncates safely
 
+    // Percentage text: "~" marks a stale reading; out-of-range values clamp.
+    usage_format_pct(b, sizeof(b), 42, false);  CHECK(strcmp(b, "42%") == 0);
+    usage_format_pct(b, sizeof(b), 42, true);   CHECK(strcmp(b, "~42%") == 0);
+    usage_format_pct(b, sizeof(b), 0, false);   CHECK(strcmp(b, "0%") == 0);
+    usage_format_pct(b, sizeof(b), 130, false); CHECK(strcmp(b, "100%") == 0);
+    usage_format_pct(b, 4, 100, true);          CHECK(strcmp(b, "~10") == 0);   // small buffer truncates safely
+
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }
