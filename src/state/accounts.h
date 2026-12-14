@@ -20,6 +20,8 @@
 #define ACCOUNT_LABEL_LEN  8   // wire labels are at most 8 characters
 
 typedef struct {
+    bool       has_session;     // a real 's' was ever reported (session_pct is not the initial 0)
+    bool       has_weekly;      // likewise for 'w'
     uint8_t    session_pct;
     uint32_t   session_reset_min;
     uint8_t    weekly_pct;

@@ -220,7 +220,20 @@ static void test_usb_transport_skips_wifi_states() {
     CHECK(transition_evaluate(st, wifi, 100, rng).next == STATE_CONNECTING_WIFI, "WiFi boot still connects");
 }
 
+// The one definition of "known" (ADR 0004): a real value was ever reported AND the reading is valid
+// or an old one reused (stale). Expected values are the definition written out, not recomputed.
+static void test_usage_known_definition() {
+    CHECK(transition_usage_known(true, true, false), "a valid reading is known (a real 0%% included)");
+    CHECK(transition_usage_known(true, false, true), "a stale reading with a real value is known (~NN%%)");
+    CHECK(transition_usage_known(true, true, true), "valid and stale with a value is known");
+    CHECK(!transition_usage_known(true, false, false), "auth failed, nothing reused: unknown");
+    CHECK(!transition_usage_known(false, true, false), "valid but no value ever reported: unknown");
+    CHECK(!transition_usage_known(false, false, true), "stale without a value: unknown, never ~0%%");
+    CHECK(!transition_usage_known(false, false, false), "nothing at all: unknown");
+}
+
 int main() {
+    test_usage_known_definition();
     test_usb_transport_skips_wifi_states();
     test_reading_policy();
     test_time_and_dice_are_inputs();

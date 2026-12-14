@@ -262,8 +262,34 @@ static void check_unknown_drawn() {
     CHECK(!touched_non_black(R_TIMER));                  // no reset countdown
 }
 
+// GAUGE_FILL_NONE is an explicit "draw no fill" sentinel, checked by name in the renderer, not a
+// side effect of the arc-angle comparison: in every static mode the ring has no fill pixel in any
+// level colour, even at the arc's first degree. The animated modes are chrome for the Activity
+// (boot spinner, thinking pulse), not usage, so they still draw over an Unknown ring on purpose.
+static void check_gauge_fill_none() {
+    const GaugeRenderer::GaugeSpec spec = { GAUGE_SESSION_CENTER_X, RING_CY, GAUGE_SESSION_RADIUS_OUTER,
+                                            GAUGE_SESSION_RADIUS_INNER, GAUGE_SESSION_START_DEG,
+                                            GAUGE_SESSION_SWEEP_DEG, true, false };
+    const GaugeRenderer::gauge_mode_t quiet[] = { GaugeRenderer::GAUGE_MODE_NORMAL, GaugeRenderer::GAUGE_MODE_BREATHING,
+                                                  GaugeRenderer::GAUGE_MODE_CYBERPUNK };
+    const uint16_t colors[] = {COLOR_GAUGE_GREEN, COLOR_GAUGE_YELLOW, COLOR_GAUGE_RED, 0x07FF};
+    for (GaugeRenderer::gauge_mode_t m : quiet) {
+        GaugeRenderer::set_mode(m);
+        MemPanel::clear(0);
+        GaugeRenderer::render(spec, GaugeRenderer::GAUGE_FILL_NONE, USAGE_OK);
+        for (uint16_t c : colors) CHECK(ring_pixels(c) == 0);
+        CHECK(ring_pixels(COLOR_GAUGE_BG) > 1000);
+    }
+    GaugeRenderer::set_mode(GaugeRenderer::GAUGE_MODE_PULSE_GREEN);   // activity chrome over an Unknown ring
+    MemPanel::clear(0);
+    GaugeRenderer::render(spec, GaugeRenderer::GAUGE_FILL_NONE, USAGE_OK);
+    CHECK(ring_pixels(COLOR_GAUGE_GREEN) > 1000);
+    GaugeRenderer::set_mode(GaugeRenderer::GAUGE_MODE_NORMAL);
+}
+
 static void check_unknown() {
     check_unknown_drawn();
+    check_gauge_fill_none();   // clears the panel: after the checks that read the scenario's render
 }
 
 #if HAS_HEADER_STRIP
@@ -388,6 +414,11 @@ static void check_unknown_transitions() {
 
     V.session.known = false; V.weekly.known = false; show(); render_now();
     check_unknown_drawn();
+
+    // Stale with no value behind it is Unknown, not "~0%": the stale flag must not bring a number back.
+    V.stale = true; show(); render_now();
+    check_unknown_drawn();
+    V.stale = false;
 
     feed({42, 10, 125, 6000, true}); render_now();             // stale is not unknown: "~42"-style number again
     CHECK(text_pixels(COLOR_GAUGE_GREEN) > 0 && ring_pixels(COLOR_GAUGE_GREEN) > 0 && touched_non_black(R_TIMER));
