@@ -13,8 +13,15 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = ["pytest", "ruff"]
 
 [tool.uv]
 # Scripts run from this directory (python cli.py); nothing to build or install.
 package = false
+
+[tool.ruff]
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+# Pyflakes plus the pycodestyle error subset: unused imports and names, undefined names.
+select = ["E4", "E7", "E9", "F"]

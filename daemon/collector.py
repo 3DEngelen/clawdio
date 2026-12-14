@@ -1,6 +1,5 @@
 import requests
 import time
-import math
 import logging
 
 USER_AGENT = "clawdio-daemon/0.1"
@@ -66,7 +65,8 @@ class ClaudeCollector:
             now = time.time()
             
             def parse_util(val_str):
-                if not val_str: return 0
+                if not val_str:
+                    return 0
                 try:
                     f = float(val_str)
                     return int(round(clamp(f, 0.0, 1.0) * 100))
@@ -74,7 +74,8 @@ class ClaudeCollector:
                     return 0
                     
             def parse_reset(val_str):
-                if not val_str: return 0
+                if not val_str:
+                    return 0
                 try:
                     f = float(val_str)
                     mins = (f - now) / 60.0

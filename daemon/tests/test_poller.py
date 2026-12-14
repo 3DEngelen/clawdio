@@ -1,4 +1,3 @@
-import pytest
 
 import daemon
 import status_payload
@@ -164,7 +163,6 @@ def test_cadence_follows_window_state_and_pi_is_truthful():
 
 
 def test_no_window_and_endpoint_down_sends_no_billed_message():
-    from usage_sources import UsageSourceSelector
 
     class Down:
         def __init__(self, token): pass

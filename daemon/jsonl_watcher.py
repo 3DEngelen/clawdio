@@ -4,7 +4,6 @@ import time
 import threading
 import logging
 
-from datetime import datetime
 
 import status_payload
 
