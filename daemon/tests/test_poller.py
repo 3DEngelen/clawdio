@@ -156,14 +156,13 @@ def test_no_window_and_endpoint_down_sends_no_billed_message():
 
     class Down:
         def __init__(self, token): pass
-        last_failure = "hard"
-        def fetch_usage(self): return None, 60
+        def fetch(self): return O.unreachable("not_found", 60)
 
     sent = []
 
     class Msg:
         def __init__(self, token): sent.append(1)
-        def fetch_usage(self): return {"s": 1, "w": 1, "sr": 5, "wr": 5}, 0
+        def fetch(self): return O.ok({"s": 1, "w": 1, "sr": 5, "wr": 5}, "msg")
 
     status_payload.default.configure_accounts(["A"])
     clock = Clock()
@@ -180,12 +179,11 @@ def test_no_window_and_endpoint_down_sends_no_billed_message():
 def test_message_probe_allowed_after_a_prompt():
     class Down:
         def __init__(self, token): pass
-        last_failure = "hard"
-        def fetch_usage(self): return None, 60
+        def fetch(self): return O.unreachable("not_found", 60)
 
     class Msg:
         def __init__(self, token): pass
-        def fetch_usage(self): return {"s": 1, "w": 1, "sr": 5, "wr": 5}, 0
+        def fetch(self): return O.ok({"s": 1, "w": 1, "sr": 5, "wr": 5}, "msg")
 
     status_payload.default.configure_accounts(["A"])
     clock = Clock()
