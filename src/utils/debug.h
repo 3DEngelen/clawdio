@@ -1,16 +1,20 @@
 #pragma once
 #include <Arduino.h>
+#include "../config/serial_protocol.h"
 
 // =============================================================
 // Debug Logging — Compile-time on/off
 // =============================================================
 
+// Every log line starts with SERIAL_LOG_PREFIX (config/serial_protocol.h): on the Core2 the
+// Serial port is shared with the Daemon's Status payload lines, and the prefix tells them apart.
+// DBG_PLAIN must therefore only be used for a whole line.
 #define DEBUG_ENABLED  1
 
 #if DEBUG_ENABLED
     #define DBG_INIT(baud)     Serial.begin(baud); while(!Serial) { delay(10); }
-    #define DBG(tag, fmt, ...) Serial.printf("[%8lu][%-6s] " fmt "\n", millis(), tag, ##__VA_ARGS__)
-    #define DBG_PLAIN(fmt, ...) Serial.printf(fmt, ##__VA_ARGS__)
+    #define DBG(tag, fmt, ...) Serial.printf(SERIAL_LOG_PREFIX_STR "[%8lu][%-6s] " fmt "\n", millis(), tag, ##__VA_ARGS__)
+    #define DBG_PLAIN(fmt, ...) Serial.printf(SERIAL_LOG_PREFIX_STR fmt, ##__VA_ARGS__)
 #else
     #define DBG_INIT(baud)
     #define DBG(tag, fmt, ...)

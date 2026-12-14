@@ -29,15 +29,26 @@ host_test() {
 }
 
 # Status payload parser against the golden fixtures.
-status_payload_test() {
+status_payload_test_deps() {
   if [ ! -f "$ARDUINOJSON_DIR/ArduinoJson.h" ]; then
     mkdir -p "$ARDUINOJSON_DIR"
     curl -fsSL -o "$ARDUINOJSON_DIR/ArduinoJson.h" \
       "https://github.com/bblanchon/ArduinoJson/releases/download/v$ARDUINOJSON_VERSION/ArduinoJson-v$ARDUINOJSON_VERSION.h"
   fi
+}
+status_payload_test() {
+  status_payload_test_deps || return 1
   "$CXX" -std=c++17 -Wall -I src/api -I "$ARDUINOJSON_DIR" \
     tests/status_payload_test.cpp src/api/status_payload.cpp -o "$OUT/status_payload_test" &&
     "$OUT/status_payload_test" tests/fixtures/status
+}
+
+# The USB serial receiver (raw bytes -> Status payloads) against the same fixtures.
+serial_status_test() {
+  status_payload_test_deps || return 1
+  "$CXX" -std=c++17 -Wall -Wextra -I src/api -I "$ARDUINOJSON_DIR" \
+    tests/serial_status_test.cpp src/api/serial_status.cpp src/api/status_payload.cpp -o "$OUT/serial_status_test" &&
+    "$OUT/serial_status_test" tests/fixtures/status
 }
 
 # Firmware default Thresholds against the fixture the Daemon test shares.
@@ -195,6 +206,9 @@ firmware_dialect_compile() {
       printf '#include "%s.h"\n' "$h" > "$tu"
       "$CXX" "${flags[@]}" -I src/state "$tu" -o "$tu.o" || { echo "gnu++11 failed: $board $h.h"; rc=1; }
     done
+    # The USB serial receiver is pure; the serial task glue (Serial, FreeRTOS) is CI only.
+    # ArduinoJson is not needed to compile it, only the parser's header.
+    "$CXX" "${flags[@]}" -I src/api src/api/serial_status.cpp -o "$OUT/dialect_${board}_serial_status.o" || { echo "gnu++11 failed: $board serial_status.cpp"; rc=1; }
     # board_layout.h is reached through config.h; include it directly as well.
     tu="$OUT/dialect_${board}_board_layout.cpp"
     printf '#include "board_layout.h"\n' > "$tu"
@@ -215,6 +229,7 @@ step snapshot_is_the_only_seam snapshot_is_the_only_seam
 step html_escape_test host_test html_escape_test src/utils
 step i18n_core_test host_test i18n_core_test src/i18n
 step status_payload_test status_payload_test
+step serial_status_test serial_status_test
 step state_transition_test state_transition_test
 step notification_line_test notification_line_test
 step inbox_test inbox_test

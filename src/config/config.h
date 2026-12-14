@@ -68,6 +68,9 @@
 #define API_TIMEOUT_MS       3000   // HTTP request timeout
 #define API_STALE_MS         30000  // If no fresh data for 30s → offline
 
+// --- USB serial receiver (Core2; the C3 keeps it off) ---
+#define SERIAL_POLL_MS       20     // how often the serial task drains the port
+
 // --- WiFi ---
 #define WIFI_RETRY_DELAY_MS  10000  // Retry WiFi connection every 10s
 #define WIFI_MAX_RETRIES     0      // 0 = infinite retries
@@ -92,6 +95,7 @@
 #define STACK_LOGIC_TASK     4096
 #define STACK_ANIM_TASK      4096
 #define STACK_DISPLAY_TASK   8192
+#define STACK_SERIAL_TASK    6144   // USB serial receiver (Core2): JSON parse of a payload line
 
 // --- FreeRTOS Task Priorities (higher = more important) ---
 #define PRIO_WIFI_TASK       3
@@ -99,6 +103,7 @@
 #define PRIO_LOGIC_TASK      4
 #define PRIO_ANIM_TASK       5
 #define PRIO_DISPLAY_TASK    6
+#define PRIO_SERIAL_TASK     2
 
 // --- Core Pinning ---
 // ESP32-C3 is single-core — pinning to core 1 would never run (no such core).
