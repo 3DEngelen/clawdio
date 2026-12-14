@@ -442,7 +442,32 @@ def test_auto_mode_gated_probe_after_primary_failure_makes_no_request(monkeypatc
     sel = UsageSourceSelector("auto", clock=lambda: NOW)
     sel.message_gate = lambda: False
     out = sel.fetch("t")
-    assert out.kind == "unreachable" and out.failure_class == "not_found"
+    assert out.kind == "skipped"  # nothing was tried, so it is not a failure
+    assert calls == []
+    # ...but Source health still carries the primary's cause.
+    assert (sel.health.state, sel.health.last_failure_class) == ("down", "not_found")
+
+
+def test_auto_mode_gated_probe_holds_the_poller_without_climbing_the_ladder(monkeypatch):
+    """Real selector over real (patched) HTTP: a primary 404 plus a gated probe
+    held the poller for 60 s per poll and never climbed the backoff ladder."""
+    import daemon
+    from accounts import Account
+    from test_poller import FakeWatcher
+
+    status_payload.default.configure_accounts(["A"])
+    calls = []
+    patch_post(monkeypatch, Resp(200, headers=FULL_HEADERS), calls)
+    patch_get(monkeypatch, Resp(404))
+    clock = [NOW]
+    p = daemon.AccountPoller(Account(label="x"), 0, 300, FakeWatcher(),
+                             token_fn=lambda: "t", clock=lambda: clock[0])
+    p.usage_source.message_gate = lambda: False
+    for _ in range(4):
+        p.fetch()
+        assert p.policy.failures == 0
+        assert p.policy.backoff_until - clock[0] <= 60
+        clock[0] = p.policy.backoff_until
     assert calls == []
 
 

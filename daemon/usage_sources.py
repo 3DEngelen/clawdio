@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 import requests
 
 from collector import CONNECTION_ERROR_WAIT, USER_AGENT, ClaudeCollector, clamp
-from fetch_outcome import OK, SKIPPED, UNREACHABLE, FetchOutcome
+from fetch_outcome import DEFAULT_HOLD, OK, SKIPPED, UNREACHABLE, FetchOutcome
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 SAMPLE_LIMIT = 300           # max chars of the structure sample logged on schema change
@@ -144,9 +144,9 @@ class OAuthUsageSource:
             return FetchOutcome.unreachable("network", CONNECTION_ERROR_WAIT, offline=True)
         if resp.status_code == 401:
             logging.error("Token expired (401). Please run 'claude login'.")
-            return FetchOutcome.expired(60)
+            return FetchOutcome.expired(DEFAULT_HOLD)
         if resp.status_code == 429:
-            wait = 60
+            wait = DEFAULT_HOLD
             try:
                 wait = float(resp.headers.get("retry-after", wait))
             except ValueError:
@@ -156,10 +156,10 @@ class OAuthUsageSource:
         if resp.status_code in (403, 404):
             logging.warning(f"Usage endpoint unavailable (HTTP {resp.status_code}).")
             return FetchOutcome.unreachable(
-                "auth_403" if resp.status_code == 403 else "not_found", 60)
+                "auth_403" if resp.status_code == 403 else "not_found", DEFAULT_HOLD)
         if resp.status_code >= 400:
             logging.warning(f"Usage endpoint HTTP {resp.status_code}.")
-            return FetchOutcome.unreachable("network", 60)
+            return FetchOutcome.unreachable("network", DEFAULT_HOLD)
         body = None
         try:
             body = resp.json()
@@ -167,7 +167,7 @@ class OAuthUsageSource:
         except (SchemaError, ValueError) as e:
             logging.warning(f"Usage endpoint schema not understood: {e}")
             self.schema_sample = schema_sample(body)
-            return FetchOutcome.unreachable("schema_changed", 60)
+            return FetchOutcome.unreachable("schema_changed", DEFAULT_HOLD)
 
 
 class UsageSourceSelector:
@@ -198,7 +198,7 @@ class UsageSourceSelector:
         start a 5h window (nothing is requested then)."""
         if not self.message_gate():
             logging.info("Skipping message probe: it could start a 5h window.")
-            return FetchOutcome.skipped("message probe could start a 5h window", 60)
+            return FetchOutcome.skipped(DEFAULT_HOLD)
         return self.message_cls(token).fetch()
 
     def fetch(self, token):
@@ -224,21 +224,28 @@ class UsageSourceSelector:
             return outcome
         logging.info("Falling back to message-header usage source.")
         probe = self._probe(token)
-        if probe.kind == SKIPPED:
-            # Nothing was tried: the primary's failure stands.
-            probe = FetchOutcome.unreachable(primary_class, probe.wait)
+        # A skipped probe stays skipped (the poller holds, never climbs the
+        # ladder); Source health still carries the primary's cause.
         self._record("msg", probe, primary_class=primary_class)
         return probe
 
     def _record(self, source, outcome, primary_class=None):
-        """Health for one fetch. `primary_class` is set when the primary failed
-        and `source` is the fallback that was tried instead."""
-        if outcome.kind == OK:
-            self.health.success(source, degraded=primary_class is not None)
-            if primary_class:
-                self.health.failure(primary_class, down=False)
-            return
-        cls = outcome.failure_class
-        if primary_class and cls == "network":
-            cls = primary_class  # a plain network miss on the fallback keeps the primary's cause
-        self.health.failure(cls or primary_class or "network", down=True)
+        record_health(self.health, source, outcome, primary_class)
+
+
+def record_health(health, source, outcome, primary_class=None):
+    """Health for one fetch: the one place an outcome becomes Source health.
+    `primary_class` is set when the primary failed and `source` is the fallback
+    that was tried instead. A skipped fetch is no failure unless the primary
+    already failed (then its cause stands)."""
+    if outcome.kind == OK:
+        health.success(source, degraded=primary_class is not None)
+        if primary_class:
+            health.failure(primary_class, down=False)
+        return
+    if outcome.kind == SKIPPED and not primary_class:
+        return
+    cls = outcome.failure_class
+    if primary_class and cls == "network":
+        cls = primary_class  # a plain network miss on the fallback keeps the primary's cause
+    health.failure(cls or primary_class or "network", down=True)

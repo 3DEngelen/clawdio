@@ -1,7 +1,6 @@
 """A Usage source test double: replays scripted FetchOutcomes (the last one
 repeats) while keeping a real SourceHealth up to date, as the real source does."""
-from fetch_outcome import EXPIRED, OK, RATE_LIMITED, UNREACHABLE
-from usage_sources import SourceHealth
+from usage_sources import SourceHealth, record_health
 
 
 class FakeUsageSource:
@@ -13,10 +12,7 @@ class FakeUsageSource:
     def fetch(self, token):
         self.calls += 1
         outcome = self.script.pop(0) if len(self.script) > 1 else self.script[0]
-        if outcome.kind == OK:
-            self.health.success(outcome.source or "oauth", degraded=False)
-        elif outcome.kind in (RATE_LIMITED, EXPIRED, UNREACHABLE):
-            self.health.failure(outcome.failure_class, down=True)
+        record_health(self.health, outcome.source, outcome)
         return outcome
 
     def record_expired(self):

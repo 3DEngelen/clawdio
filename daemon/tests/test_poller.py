@@ -3,9 +3,8 @@ import daemon
 import status_payload
 from accounts import Account
 
-
 from fake_usage_source import FakeUsageSource
-from fetch_outcome import FetchOutcome as O
+from fetch_outcome import FetchOutcome as Outcome
 
 
 class FakeWatcher:
@@ -31,11 +30,11 @@ def poller(index, token, outcome, watcher=None):
 
 
 def ok(s, w, sr, wr, source="oauth"):
-    return O.ok({"s": s, "w": w, "sr": sr, "wr": wr}, source)
+    return Outcome.ok({"s": s, "w": w, "sr": sr, "wr": wr}, source)
 
 
 GOOD = ok(42, 7, 100, 5000)
-FAIL = O.unreachable("network", 60)
+FAIL = Outcome.unreachable("network", 60)
 
 
 def test_account_two_success_lands_in_a2_only():
@@ -87,7 +86,7 @@ def test_activity_goes_to_the_right_account():
 
 def test_token_expired_sets_not_ok_for_that_account():
     status_payload.default.configure_accounts(["A", "B"])
-    poller(1, "t", O.expired()).fetch()
+    poller(1, "t", Outcome.expired()).fetch()
     assert status()["a2"]["ok"] is False
 
 
@@ -109,8 +108,6 @@ def clocked(outcomes, watcher=None, clock=None):
     return p, clock, source
 
 
-
-
 def test_failures_follow_ladder_and_fetch_cannot_bypass_it():
     status_payload.default.configure_accounts(["A"])
     p, clock, calls = clocked([FAIL])
@@ -126,7 +123,7 @@ def test_failures_follow_ladder_and_fetch_cannot_bypass_it():
 
 def test_retry_after_above_300_is_honoured():
     status_payload.default.configure_accounts(["A"])
-    p, clock, calls = clocked([O.rate_limited(900, {"s": 100})])
+    p, clock, calls = clocked([Outcome.rate_limited(900, {"s": 100})])
     p.fetch()
     assert not p.due(clock.t + 899)
     assert p.due(clock.t + 901)
@@ -156,13 +153,13 @@ def test_no_window_and_endpoint_down_sends_no_billed_message():
 
     class Down:
         def __init__(self, token): pass
-        def fetch(self): return O.unreachable("not_found", 60)
+        def fetch(self): return Outcome.unreachable("not_found", 60)
 
     sent = []
 
     class Msg:
         def __init__(self, token): sent.append(1)
-        def fetch(self): return O.ok({"s": 1, "w": 1, "sr": 5, "wr": 5}, "msg")
+        def fetch(self): return Outcome.ok({"s": 1, "w": 1, "sr": 5, "wr": 5}, "msg")
 
     status_payload.default.configure_accounts(["A"])
     clock = Clock()
@@ -179,11 +176,11 @@ def test_no_window_and_endpoint_down_sends_no_billed_message():
 def test_message_probe_allowed_after_a_prompt():
     class Down:
         def __init__(self, token): pass
-        def fetch(self): return O.unreachable("not_found", 60)
+        def fetch(self): return Outcome.unreachable("not_found", 60)
 
     class Msg:
         def __init__(self, token): pass
-        def fetch(self): return O.ok({"s": 1, "w": 1, "sr": 5, "wr": 5}, "msg")
+        def fetch(self): return Outcome.ok({"s": 1, "w": 1, "sr": 5, "wr": 5}, "msg")
 
     status_payload.default.configure_accounts(["A"])
     clock = Clock()
@@ -195,7 +192,7 @@ def test_message_probe_allowed_after_a_prompt():
 
 def test_backoff_makes_account_not_due_until_elapsed():
     status_payload.default.configure_accounts(["A"])
-    p, clock, _ = clocked([O.rate_limited(200, {"s": 100})])
+    p, clock, _ = clocked([Outcome.rate_limited(200, {"s": 100})])
     p.fetch()
     assert not p.due(clock.t + 599)
     assert p.due(clock.t + 781)
@@ -233,7 +230,7 @@ def test_account_without_token_is_not_retried_every_tick():
 
 def test_stale_publish_clears_a_previous_token_error():
     status_payload.default.configure_accounts(["A"])
-    p, clock, _ = clocked([GOOD, O.expired(60), FAIL])
+    p, clock, _ = clocked([GOOD, Outcome.expired(60), FAIL])
     p.fetch()
     clock.t += 4000
     p.fetch()
@@ -246,7 +243,7 @@ def test_stale_publish_clears_a_previous_token_error():
 
 def test_connection_errors_retry_soon_without_climbing_the_ladder():
     status_payload.default.configure_accounts(["A"])
-    p, clock, calls = clocked([O.unreachable("network", 10, offline=True)] * 5 + [GOOD])
+    p, clock, calls = clocked([Outcome.unreachable("network", 10, offline=True)] * 5 + [GOOD])
     for _ in range(5):  # offline for a while
         assert p.fetch() is False
         assert p.policy.backoff_until - clock.t <= 60
@@ -258,14 +255,14 @@ def test_connection_errors_retry_soon_without_climbing_the_ladder():
 
 def test_real_retry_after_of_ten_seconds_still_climbs_the_ladder():
     status_payload.default.configure_accounts(["A"])
-    p, clock, _ = clocked([O.unreachable("network", 10)])  # plain 10, not a connection error
+    p, clock, _ = clocked([Outcome.unreachable("network", 10)])  # plain 10, not a connection error
     p.fetch()
     assert p.policy.backoff_until - clock.t == 600 and p.policy.failures == 1
 
 
 def test_rate_limit_then_success_leaves_no_internal_keys():
     status_payload.default.configure_accounts(["A"])
-    p, clock, _ = clocked([O.rate_limited(900, {"s": 42, "w": 7, "sr": 100, "wr": 5000}),
+    p, clock, _ = clocked([Outcome.rate_limited(900, {"s": 42, "w": 7, "sr": 100, "wr": 5000}),
                            GOOD])
     p.fetch()
     limited = status()
@@ -279,14 +276,14 @@ def test_rate_limit_then_success_leaves_no_internal_keys():
 
 def test_token_expired_does_not_leak_error_key():
     status_payload.default.configure_accounts(["A"])
-    p, _, _ = clocked([O.expired(60)])
+    p, _, _ = clocked([Outcome.expired(60)])
     p.fetch()
     body = status()
     assert body["err"] == "token_expired" and "error" not in body
 
 
 def test_unknown_usage_is_never_zero_on_any_failure_path():
-    for result in [FAIL, O.expired(60), O.rate_limited(5)]:
+    for result in [FAIL, Outcome.expired(60), Outcome.rate_limited(5)]:
         status_payload.default.reset()
         status_payload.default.configure_accounts(["A"])
         p, _, _ = clocked([result])
@@ -307,7 +304,7 @@ def test_language_is_not_sent_until_set():
 
 def test_skipped_outcome_holds_without_climbing_the_ladder_or_hurting_health():
     status_payload.default.configure_accounts(["A"])
-    p, clock, source = clocked([O.skipped("window safety", 60)])
+    p, clock, source = clocked([Outcome.skipped(60)])
     for _ in range(3):
         assert p.fetch() is False
         clock.t = p.policy.backoff_until
@@ -331,7 +328,7 @@ def test_missing_token_records_login_required_in_health_and_holds_briefly():
 
 def test_health_follows_outcomes_through_the_poller():
     status_payload.default.configure_accounts(["A"])
-    p, clock, source = clocked([GOOD, O.rate_limited(120, {"s": 100}), GOOD])
+    p, clock, source = clocked([GOOD, Outcome.rate_limited(120, {"s": 100}), GOOD])
     p.fetch()
     assert status()["hs"] == "ok"
     clock.t += 4000
@@ -354,7 +351,7 @@ def test_failed_fetch_keeps_previous_reading_marked_stale():
 
 def test_rate_limit_wait_is_honoured_for_one_session_window_at_most():
     status_payload.default.configure_accounts(["A"])
-    p, clock, _ = clocked([O.rate_limited(10_000_000)])
+    p, clock, _ = clocked([Outcome.rate_limited(10_000_000)])
     p.fetch()
     assert 0 < p.policy.backoff_until - clock.t <= 5 * 3600
 
@@ -362,7 +359,30 @@ def test_rate_limit_wait_is_honoured_for_one_session_window_at_most():
 def test_accounts_fail_independently_through_outcomes():
     status_payload.default.configure_accounts(["A", "B"])
     poller(0, "t", GOOD).fetch()
-    poller(1, "t", O.expired(60)).fetch()
+    poller(1, "t", Outcome.expired(60)).fetch()
     body = status()
     assert body["ok"] is True and body["s"] == 42
     assert body["a2"]["ok"] is False and body["a2"]["err"] == "token_expired"
+
+
+def test_failure_after_expired_login_without_reading_publishes_stale():
+    # As before the FetchOutcome refactor: an expired / rate-limited fetch counts
+    # as "data seen", so a later failure reports Stale rather than api_error.
+    for first in (Outcome.expired(60), Outcome.rate_limited(120)):
+        status_payload.default.configure_accounts(["A"])
+        p, clock, _ = clocked([first, FAIL])
+        p.fetch()
+        clock.t = p.policy.backoff_until
+        p.fetch()
+        assert status().get("st") is True and status().get("err") is None, first
+
+
+def test_calibrating_on_a_reading_with_no_window_behaves_like_an_expired_window(tmp_path):
+    # A missing reset header now reads -1 ("no window running"), where it used to
+    # read 0; the estimator must treat both as a window that ends right now.
+    from usage_estimator import UsageEstimator
+    for sr in (0, -1):
+        est = UsageEstimator(claude_dir=str(tmp_path))
+        est.calibrate({"s": 25, "w": 50, "sr": sr, "wr": sr}, now=1000.0)
+        assert est._session_calibration["window_end"] == 1000.0
+        assert est._weekly_calibration["window_end"] == 1000.0

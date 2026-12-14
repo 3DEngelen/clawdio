@@ -2,7 +2,7 @@ import requests
 import time
 import logging
 
-from fetch_outcome import FetchOutcome
+from fetch_outcome import DEFAULT_HOLD, FetchOutcome
 
 USER_AGENT = "clawdio-daemon/0.1"
 
@@ -42,7 +42,7 @@ class ClaudeCollector:
         try:
             resp = requests.post(API_URL, json=PAYLOAD, headers=self.headers, timeout=20)
             
-            wait_sec = 60
+            wait_sec = DEFAULT_HOLD
             is_429 = (resp.status_code == 429)
             
             if is_429:
@@ -55,10 +55,10 @@ class ClaudeCollector:
                 logging.warning(f"Rate limited (429). Retry after {wait_sec}s.")
             elif resp.status_code == 401:
                 logging.error("Token expired (401). Please run 'claude login'.")
-                return FetchOutcome.expired(60)
+                return FetchOutcome.expired(DEFAULT_HOLD)
             elif resp.status_code >= 400 and not is_429:
                 logging.error(f"HTTP Error {resp.status_code}: {resp.text}")
-                return FetchOutcome.unreachable("network", 60)
+                return FetchOutcome.unreachable("network", DEFAULT_HOLD)
 
             # Parse headers
             now = time.time()
@@ -91,10 +91,10 @@ class ClaudeCollector:
                 logging.warning("Missing or unreadable rate-limit headers in response.")
                 if is_429:
                     reading = None
-                    if wait_sec > 60:
+                    if wait_sec > DEFAULT_HOLD:
                         reading = {"s": 100, "sr": int((wait_sec + 59) // 60)}
                     return FetchOutcome.rate_limited(wait_sec, reading)
-                return FetchOutcome.unreachable("schema_changed", 60)
+                return FetchOutcome.unreachable("schema_changed", DEFAULT_HOLD)
                 
             data = {
                 "s": s_pct,

@@ -10,7 +10,7 @@ new case is a visible change:
   unreachable  nothing usable came back; `failure_class` says why, `wait` is the
                source's suggested retry, `offline` marks a connection error
                (retry soon, do not climb the backoff ladder)
-  skipped      no fetch was made (the Message probe was not allowed); `reason` says why
+  skipped      no fetch was made (the Message probe was not allowed); nothing failed
 """
 from dataclasses import dataclass
 from typing import Optional
@@ -18,6 +18,9 @@ from typing import Optional
 OK, RATE_LIMITED, EXPIRED, UNREACHABLE, SKIPPED = (
     "ok", "rate_limited", "expired", "unreachable", "skipped")
 KINDS = (OK, RATE_LIMITED, EXPIRED, UNREACHABLE, SKIPPED)
+
+# Seconds to hold before the next poll when a fetch gave no better suggestion.
+DEFAULT_HOLD = 60
 
 
 @dataclass(frozen=True)
@@ -28,7 +31,6 @@ class FetchOutcome:
     wait: float = 0
     failure_class: Optional[str] = None
     offline: bool = False
-    reason: Optional[str] = None
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -48,9 +50,9 @@ class FetchOutcome:
         return cls(EXPIRED, wait=wait, failure_class="token_expired")
 
     @classmethod
-    def unreachable(cls, failure_class="network", wait=60, offline=False):
+    def unreachable(cls, failure_class="network", wait=DEFAULT_HOLD, offline=False):
         return cls(UNREACHABLE, failure_class=failure_class, wait=wait, offline=offline)
 
     @classmethod
-    def skipped(cls, reason, wait=60):
-        return cls(SKIPPED, reason=reason, wait=wait)
+    def skipped(cls, wait=DEFAULT_HOLD):
+        return cls(SKIPPED, wait=wait)

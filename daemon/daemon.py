@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 import os
 
 from credentials import get_claude_token
-import fetch_outcome
+from fetch_outcome import DEFAULT_HOLD, EXPIRED, OK, RATE_LIMITED, SKIPPED
 from usage_sources import UsageSourceSelector
 from polling import PollPolicy
 import server
@@ -107,7 +107,7 @@ class AccountPoller:
             # Nothing was fetched, so hold briefly (long enough to stop the 1 s
             # tick spinning, short enough to notice a fresh `claude login`).
             now = self.clock()
-            self.policy.hold(now, 60)
+            self.policy.hold(now, DEFAULT_HOLD)
             self.payload.record_failure(self.slot, status_payload.NO_TOKEN)
             self._record_estimate()
             self._record_poll(now)
@@ -121,40 +121,42 @@ class AccountPoller:
         self.policy.record_attempt(now)
         self._apply(outcome, now)
         self._record_poll(now)
-        return outcome.kind in (fetch_outcome.OK, fetch_outcome.RATE_LIMITED, fetch_outcome.EXPIRED)
+        return outcome.kind in (OK, RATE_LIMITED, EXPIRED)
 
     def _apply(self, outcome, now):
         """The decision table: each FetchOutcome kind -> Poll policy action,
         typed Status payload record, and the Local estimate fallback."""
         kind, reading = outcome.kind, outcome.reading
-        if reading:
-            self.last_valid_data = reading
+        if reading or kind in (RATE_LIMITED, EXPIRED):
+            # As before: any answer from the source (even a login or rate-limit
+            # one without values) counts as data seen, so a later failure is Stale.
+            self.last_valid_data = reading or {"kind": kind}
 
-        if kind == fetch_outcome.OK:
+        if kind == OK:
             self.policy.record_success(now, reading)
             self.payload.record_reading(self.slot, **self._values(reading),
-                                        source=outcome.source or "api")
+                                        source=outcome.source)
             logging.info(f"{self._tag}API Updated: {reading}")
             # A clean fetch is exactly the "real" data point the estimator calibrates against.
             self.usage_estimator.calibrate(reading)
-        elif kind == fetch_outcome.RATE_LIMITED:
+        elif kind == RATE_LIMITED:
             delay = self.policy.record_failure(now, outcome.wait)
             logging.warning(f"{self._tag}API Rate limited. Backing off for {delay}s")
             self.payload.record_reading(self.slot, **self._values(reading or {}))
             self.payload.record_failure(self.slot, status_payload.RATE_LIMIT)
-        elif kind == fetch_outcome.EXPIRED:
+        elif kind == EXPIRED:
             # A 401 costs nothing, so wait only briefly for a re-login.
-            self.policy.hold(now, outcome.wait if outcome.wait > 0 else 60)
+            self.policy.hold(now, outcome.wait if outcome.wait > 0 else DEFAULT_HOLD)
             self.payload.record_failure(self.slot, status_payload.TOKEN_EXPIRED)
         else:  # UNREACHABLE or SKIPPED: nothing was read
-            if kind == fetch_outcome.SKIPPED:
+            if kind == SKIPPED:
                 # The window-safety gate skipped the billed probe: nothing failed,
                 # so wait a moment instead of climbing the backoff ladder.
-                self.policy.hold(now, outcome.wait or 60)
+                self.policy.hold(now, outcome.wait or DEFAULT_HOLD)
             elif outcome.offline:
                 # Offline, not rate limited: retry in a minute and do not climb the
                 # ladder, so data resumes soon after the network is back.
-                self.policy.hold(now, 60)
+                self.policy.hold(now, DEFAULT_HOLD)
             else:
                 self.policy.record_failure(now, outcome.wait)
             if self.last_valid_data:
@@ -168,9 +170,9 @@ class AccountPoller:
     def _wants_estimate(outcome):
         """The one rule for the Local estimate fallback: login is required, or a
         rate limit came back without a session value."""
-        if outcome.kind == fetch_outcome.EXPIRED:
+        if outcome.kind == EXPIRED:
             return True
-        return (outcome.kind == fetch_outcome.RATE_LIMITED
+        return (outcome.kind == RATE_LIMITED
                 and not (outcome.reading and "s" in outcome.reading))
 
     @staticmethod
