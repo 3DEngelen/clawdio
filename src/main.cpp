@@ -11,6 +11,7 @@
 #include "state/logic_task.h"
 #include "wifi/wifi_task.h"
 #include "api/api_task.h"
+#include "api/serial_task.h"
 #include "state/app_state.h"
 #include "state/state_machine.h"
 
@@ -64,6 +65,9 @@ void setup() {
     // Core 0 tasks (network)
     WiFiTask::start();
     ApiTask::start();
+#if defined(HAS_USB_SERIAL) && HAS_USB_SERIAL
+    SerialTask::start();   // Daemon status over USB, alongside WiFi
+#endif
     
     LOG_MAIN("All tasks started");
     LOG_MAIN("Free heap after tasks: %d bytes", ESP.getFreeHeap());

@@ -112,6 +112,11 @@ bool ApiClient::fetch_status() {
         return false;
     }
 
+    post_status(sp);
+    return true;
+}
+
+void ApiClient::post_status(const status_payload_t &sp) {
     // Everything below the parse belongs to the logic task: the payload is posted as one
     // event and applied on its next tick (state_machine.h has the threading rules). The
     // debug override is its own event, no longer applied on this task. post() copies the
@@ -120,6 +125,4 @@ bool ApiClient::fetch_status() {
     StateMachine::post(event_status(sp));
     if (sp.force == FORCE_AUTO)       StateMachine::post(event_debug_auto());
     else if (sp.force == FORCE_STATE) StateMachine::post(event_debug_state(sp.forced_state));
-
-    return true;
 }
