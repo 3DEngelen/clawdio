@@ -321,7 +321,7 @@ def test_forced_403_end_to_end_keeps_readings_flowing(monkeypatch):
     assert body["s"] == 5 and body["hs"] == "deg" and body["src"] == "msg"
 
 
-
+def test_poller_down_publishes_hs_down(monkeypatch):
     status_payload.default.configure_accounts(["A"])
     patch_get(monkeypatch, Resp(401))
     _poller().fetch()
@@ -329,7 +329,7 @@ def test_forced_403_end_to_end_keeps_readings_flowing(monkeypatch):
     assert body["hs"] == "down" and body["err"] == "token_expired"
 
 
-
+def test_poller_no_token_is_down():
     status_payload.default.configure_accounts(["A", "B"])
     p = _poller(1, token=None)
     p.fetch()
